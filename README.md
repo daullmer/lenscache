@@ -1,60 +1,99 @@
-# Fuji SD NAS importer
+# Card importer
 
-An early, **read-only** importer and browser UI for Fujifilm cards. It copies
-regular files under `DCIM` to the configured destination, verifies each copy
-using SHA-256, and never overwrites an existing file. Jobs and errors are stored
-in SQLite; a restart marks an unfinished job as interrupted. Completed files
-remain in place after an error, and rerunning encounters an existing-file
-conflict rather than silently replacing them.
+A small, private web app for moving Fujifilm camera files into a photo library.
+Imports are **read-only**, verified with SHA-256, and never overwrite existing
+files.
 
-**This is not yet a complete automatic SD-card appliance.** The app does not
-mount or detect cards, automatically start imports, or delete or format files.
-Card swaps and removal have not been tested on the NAS; do not remove or replace
-the card during an import. Do not rely on this service as your only copy:
-verification is not a substitute for a separate backup.
+> **Current limitation**
+>
+> The app cannot mount or detect a card yet. It requires an already mounted
+> card and a manual start. Container-managed mounting is planned but has not
+> been implemented or tested on the NAS. Automatic imports and deletion are
+> not available.
 
-## Deployment
+## What an import looks like
 
-The workflow builds an `linux/amd64` image for pull requests and publishes
-`ghcr.io/daullmer/fuji-sd-nas-importer:latest` on pushes to `main`. The
-repository and image are intended to remain private; TrueNAS needs GHCR
-credentials with permission to pull the package. `truenas-app.yaml` is an
-example Compose configuration for TrueNAS **Install via YAML**, not a
-ready-to-run configuration: set the source, destination and persistent database
-host paths, supply `IMPORTER_PASSWORD`, and configure registry credentials.
+Choose a new folder name in the app, such as `2026-12-17_Tolles_Event`:
 
-- Set `IMPORTER_PASSWORD` to a unique, random secret of at least 16 characters
-  without a colon. The HTTP Basic username is `admin`. Keep the password out of
-  version control and use a deployment secret where available.
-- The example only binds port 8080 to host loopback. Place an HTTPS reverse
-  proxy on the same host in front of it. **Never send Basic credentials over
-  unencrypted networks** or expose the app directly to the internet. Configure
-  the proxy to preserve the `Host` header and support SSE without buffering.
-- Provide a separately and already mounted card at the source host path, and
-  keep it mounted for the entire job. The example mounts it read-only inside
-  the container. A bind mount of an empty host directory does not detect a
-  subsequently mounted card automatically; mount the card before starting the
-  app and restart the app after changing cards.
-- Use separate destination and database directories. The container runs as
-  UID/GID `10001`; grant read access to the card and write access to the
-  destination and database directories using TrueNAS dataset permissions.
-  Source and destination must not overlap. Keep both trees trusted and do not
-  modify them concurrently with an import.
-- Environment variables `IMPORTER_SOURCE`, `IMPORTER_DESTINATION`,
-  `IMPORTER_DATABASE`, and `IMPORTER_LISTEN` can override `/card`, `/photos`,
-  `/data/importer.sqlite`, and `0.0.0.0:8080`, respectively. Paths and
-  credentials are deployment settings, not editable in the UI.
+```text
+Pictures/
+└── 2026-12-17_Tolles_Event/
+    ├── HEIC/100FUJI/DSCF0001.heic
+    ├── RAF/100FUJI/DSCF0001.RAF
+    └── Other/100FUJI/DSCF0002.JPG
+```
 
-## Hardware status
+The app scans all regular files under `DCIM` and preserves their camera
+subfolders. HIF files are **renamed**, not converted; their bytes are unchanged,
+so changing the extension does not guarantee compatibility. Other files,
+including video, go into `Other/`. An existing import folder is never reused.
+An interrupted or failed import may leave verified files in its new folder;
+the job history reports the error and a new folder name is required to retry.
 
-The reported DXP4800 Plus running TrueNAS SCALE 25.10.8 presented an unmounted
-exFAT partition on a Genesys Logic USB reader (`05e3:0749`), and the exFAT
-kernel module was present. A device path such as `/dev/sde1` is not a stable
-reader identity. No on-device mount, permissions, hot-plug, or deletion behavior
-has been verified. Container-managed mounting was selected for future work, but
-its required device access and mount capabilities are not yet established.
-The current example deliberately grants neither device access nor mount
-privileges.
+Each file is copied to a temporary file, flushed, read back and checked against
+the source before publication. Keep the card and destination attached and
+unchanged during an import. Verification is not a substitute for a separate
+backup.
 
-References: [TrueNAS custom apps](https://apps.truenas.com/managing-apps/installing-custom-apps/)
-and [Docker bind mounts](https://docs.docker.com/engine/storage/bind-mounts/).
+## Run with Docker Compose
+
+The private image is published at
+`ghcr.io/daullmer/fuji-sd-nas-importer:latest` for `linux/amd64`. Authenticate
+Docker to GHCR with an account allowed to pull the package, then configure:
+
+| Variable | Purpose |
+| --- | --- |
+| `IMPORTER_PASSWORD` | Unique login password, at least 16 characters |
+| `IMPORTER_CARD_PATH` | Host path of an **already mounted** card |
+| `IMPORTER_PICTURES_PATH` | Host pictures directory |
+| `IMPORTER_DATA_PATH` | Persistent directory for SQLite job history |
+
+Set these variables in your deployment environment or an untracked local
+`.env` file, then run `docker compose up -d`. The Compose file binds port 8080
+to loopback and drops container capabilities. UID/GID `10001` needs read
+access to the card and write access to the pictures and database directories.
+The source and destination must be separate, trusted directories. A bind mount
+does not automatically pick up a card mounted later: mount it before starting
+the app and restart the app when changing cards.
+
+The login uses a 12-hour HTTP-only, same-site session cookie. **Use an HTTPS
+reverse proxy**; configure it to preserve the `Host` header and disable SSE
+buffering. Never expose the app directly to the internet or send credentials
+over an unencrypted network. For local loopback-only testing over HTTP, set
+`IMPORTER_INSECURE_COOKIES=1`; do not use that setting for network access.
+Sessions are cleared when the service restarts.
+
+## Local test without Docker
+
+From the repository root, create a disposable test card and start the app:
+
+```bash
+TEST_DIR=$(mktemp -d)
+mkdir -p "$TEST_DIR/card/DCIM" "$TEST_DIR/photos" "$TEST_DIR/data"
+printf 'sample' > "$TEST_DIR/card/DCIM/test.HIF"
+echo "Test files: $TEST_DIR"
+IMPORTER_PASSWORD=only-a-test-password \
+IMPORTER_INSECURE_COOKIES=1 \
+IMPORTER_LISTEN=127.0.0.1:8080 \
+IMPORTER_SOURCE="$TEST_DIR/card" \
+IMPORTER_DESTINATION="$TEST_DIR/photos" \
+IMPORTER_DATABASE="$TEST_DIR/data/importer.sqlite" \
+cargo run --locked
+```
+
+Open [localhost:8080](http://127.0.0.1:8080), sign in with
+`only-a-test-password`, and start an import. Stop the service with Ctrl+C.
+This tests neither card mounting nor real hardware.
+
+## Reader notes
+
+On the reported DXP4800 Plus running TrueNAS SCALE 25.10.8, the inserted card
+appeared as an unmounted exFAT partition on a Genesys Logic USB reader
+(`05e3:0749`), and the exFAT kernel module was present. A path such as
+`/dev/sde1` is not a stable reader identity. The access, mount permissions,
+hot-plug behavior and card-removal handling for container-managed mounting
+remain unverified on that system. The current Compose example deliberately
+grants no device access or mount privileges.
+
+CI tests the Rust code, builds the image and smoke-tests its login before
+publishing from `main`. Pull requests build and test without publishing.

@@ -47,10 +47,16 @@ jobs:
             -p 127.0.0.1:18080:8080 \
             --tmpfs /data:uid=10001,gid=10001 \
             -e IMPORTER_PASSWORD=only-a-test-password \
+            -e IMPORTER_INSECURE_COOKIES=1 \
             ghcr.io/daullmer/fuji-sd-nas-importer:latest
           trap 'docker logs importer-smoke; docker rm -f importer-smoke >/dev/null' EXIT
           for attempt in $(seq 1 30); do
-            if curl -fsS -u admin:only-a-test-password http://127.0.0.1:18080/api/jobs; then
+            if curl -fsS -c /tmp/importer-cookies \
+              -H 'Origin: http://127.0.0.1:18080' \
+              -H 'Content-Type: application/json' \
+              --data '{"password":"only-a-test-password"}' \
+              http://127.0.0.1:18080/api/login && \
+              curl -fsS -b /tmp/importer-cookies http://127.0.0.1:18080/api/jobs; then
               exit 0
             fi
             sleep 1

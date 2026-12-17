@@ -3,33 +3,35 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Fuji importer</title>
+  <title>Card importer</title>
   <link rel="stylesheet" href="/style.css">
   <script defer src="/app.js"></script>
 </head>
 <body>
-  <main>
-    <header>
-      <div><p class="eyebrow">FUJIFILM · TRUENAS</p><h1>SD card importer</h1></div>
-      <span id="connection" class="badge">Connecting</span>
-    </header>
-    <section class="card">
-      <h2>Import photos &amp; video</h2>
-      <p>Copies everything under <code>DCIM</code> from the configured, mounted card. Existing files are never overwritten.</p>
-      <p class="notice">Read-only import. This app does not delete or format your card. Keep a separate backup.</p>
-      <button id="import" type="button">Start import</button>
-      <p id="message" role="status" aria-live="polite"></p>
+  <main class="shell">
+    <header class="topbar"><a class="brand" href="/">CARD IMPORTER</a><button id="logout" class="text-button" type="button">Sign out</button></header>
+    <div class="page-heading"><div><p class="eyebrow">YOUR PHOTO LIBRARY</p><h1>Import a card</h1></div><span id="connection" class="connection">Connecting</span></div>
+    <p class="intro">Copy your camera files into a new folder. Your card is never changed.</p>
+    <section class="section">
+      <div class="section-heading"><span class="section-number">01</span><h2>Destination</h2></div>
+      <form id="import-form">
+        <label for="folder">Folder name</label>
+        <p class="help">Choose a name for this import, for example <span class="mono">2026-12-17_Tolles_Event</span>.</p>
+        <div class="form-row"><input id="folder" name="folder" required maxlength="120" autocomplete="off"><button id="import" type="submit">Start import</button></div>
+        <p class="help">HIF files go to <span class="mono">HEIC/</span> with a .heic extension; RAF files go to <span class="mono">RAF/</span>. Other files go to <span class="mono">Other/</span>.</p>
+        <p id="message" class="message" role="status" aria-live="polite"></p>
+      </form>
     </section>
-    <section class="card">
-      <h2>Latest import</h2>
-      <div id="latest" aria-live="polite">No imports yet.</div>
+    <section class="section">
+      <div class="section-heading"><span class="section-number">02</span><h2>Latest import</h2></div>
+      <div id="latest" aria-live="polite" class="empty">No imports yet.</div>
       <progress id="progress" max="1" value="0" aria-label="Import progress"></progress>
     </section>
-    <section class="card">
-      <h2>History</h2>
-      <ul id="history"><li>No imports yet.</li></ul>
+    <section class="section">
+      <div class="section-heading"><span class="section-number">03</span><h2>History</h2></div>
+      <ul id="history" class="history"><li>No imports yet.</li></ul>
     </section>
-    <footer>Paths and credentials are configured at deployment. Verification is not a backup.</footer>
+    <footer>Files are verified after copying. Keep a separate backup.</footer>
   </main>
 </body>
 </html>

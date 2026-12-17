@@ -6,16 +6,17 @@ services:
       - "127.0.0.1:8080:8080"
     environment:
       IMPORTER_PASSWORD: "${IMPORTER_PASSWORD:?Set a strong importer password}"
+      IMPORTER_INSECURE_COOKIES: "${IMPORTER_INSECURE_COOKIES:-0}"
     volumes:
       - type: bind
-        source: /mnt/pool/card
+        source: "${IMPORTER_CARD_PATH:?Set the mounted card path}"
         target: /card
         read_only: true
       - type: bind
-        source: /mnt/pool/photos
+        source: "${IMPORTER_PICTURES_PATH:?Set the pictures path}"
         target: /photos
       - type: bind
-        source: /mnt/pool/importer-data
+        source: "${IMPORTER_DATA_PATH:?Set the app data path}"
         target: /data
     cap_drop: [ALL]
     security_opt:

@@ -6,21 +6,24 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
-use base64::{engine::general_purpose::STANDARD, Engine};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use fuji_sd_nas_importer::copy_verified;
-use rusqlite::{params, Connection};
-use serde::Serialize;
+use rusqlite::Connection;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
+    collections::HashMap,
     convert::Infallible,
     fs,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use subtle::ConstantTimeEq;
 use tokio_stream::{wrappers::IntervalStream, StreamExt};
 use walkdir::WalkDir;
+
+mod db;
 
 #[derive(Clone)]
 struct App {
@@ -28,11 +31,21 @@ struct App {
     destination: PathBuf,
     password_hash: [u8; 32],
     db: Arc<Mutex<Connection>>,
+    sessions: Arc<Mutex<HashMap<String, Instant>>>,
+    login_attempts: Arc<Mutex<LoginAttempts>>,
+    secure_cookie: bool,
+}
+
+#[derive(Default)]
+struct LoginAttempts {
+    failures: u32,
+    blocked_until: Option<Instant>,
 }
 
 #[derive(Serialize)]
 struct Job {
     id: i64,
+    folder: String,
     status: String,
     total: i64,
     completed: i64,
@@ -46,52 +59,10 @@ fn db_error(error: impl std::fmt::Display) -> String {
 }
 
 fn jobs(db: &Connection) -> Result<Vec<Job>, String> {
-    let mut statement = db.prepare("SELECT id, status, total, completed, current, error, created FROM jobs ORDER BY id DESC LIMIT 50").map_err(db_error)?;
-    let rows = statement
-        .query_map([], |row| {
-            Ok(Job {
-                id: row.get(0)?,
-                status: row.get(1)?,
-                total: row.get(2)?,
-                completed: row.get(3)?,
-                current: row.get(4)?,
-                error: row.get(5)?,
-                created: row.get(6)?,
-            })
-        })
-        .map_err(db_error)?;
-    rows.collect::<Result<Vec<_>, _>>().map_err(db_error)
+    db::list(db).map_err(db_error)
 }
 
 async fn authenticate(State(app): State<App>, request: Request, next: Next) -> Response {
-    let valid = request
-        .headers()
-        .get(header::AUTHORIZATION)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.strip_prefix("Basic "))
-        .and_then(|value| STANDARD.decode(value).ok())
-        .and_then(|decoded| String::from_utf8(decoded).ok())
-        .and_then(|decoded| {
-            decoded
-                .split_once(':')
-                .map(|(a, b)| (a.to_owned(), b.to_owned()))
-        })
-        .is_some_and(|(user, password)| {
-            let hash: [u8; 32] = Sha256::digest(password.as_bytes()).into();
-            user == "admin" && bool::from(hash.ct_eq(&app.password_hash))
-        });
-    if !valid {
-        return (
-            StatusCode::UNAUTHORIZED,
-            [(
-                header::WWW_AUTHENTICATE,
-                "Basic realm=\"Fuji importer\", charset=\"UTF-8\"",
-            )],
-            "Authentication required",
-        )
-            .into_response();
-    }
-
     if request.method() != http::Method::GET && request.method() != http::Method::HEAD {
         let host = request
             .headers()
@@ -111,6 +82,14 @@ async fn authenticate(State(app): State<App>, request: Request, next: Next) -> R
             return (StatusCode::FORBIDDEN, "Origin mismatch").into_response();
         }
     }
+    let path = request.uri().path();
+    let public = matches!(path, "/login" | "/login.js" | "/style.css" | "/api/login");
+    if !public && !valid_session(&app, request.headers()) {
+        if path == "/" {
+            return axum::response::Redirect::to("/login").into_response();
+        }
+        return (StatusCode::UNAUTHORIZED, "Authentication required").into_response();
+    }
     let mut response = next.run(request).await;
     response
         .headers_mut()
@@ -124,6 +103,121 @@ async fn authenticate(State(app): State<App>, request: Request, next: Next) -> R
         HeaderValue::from_static("default-src 'self'; frame-ancestors 'none'; base-uri 'none'"),
     );
     response
+}
+
+fn session_token(headers: &http::HeaderMap) -> Option<&str> {
+    headers
+        .get(header::COOKIE)?
+        .to_str()
+        .ok()?
+        .split(';')
+        .find_map(|part| {
+            let (key, value) = part.trim().split_once('=')?;
+            (key == "importer_session").then_some(value)
+        })
+}
+
+fn valid_session(app: &App, headers: &http::HeaderMap) -> bool {
+    let Some(token) = session_token(headers) else {
+        return false;
+    };
+    match app.sessions.lock() {
+        Ok(mut sessions) => {
+            sessions.retain(|_, expiry| *expiry > Instant::now());
+            sessions.contains_key(token)
+        }
+        Err(error) => {
+            eprintln!("Failed to lock sessions: {error}");
+            false
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct LoginRequest {
+    password: String,
+}
+
+async fn login(State(app): State<App>, Json(input): Json<LoginRequest>) -> Response {
+    let mut attempts = match app.login_attempts.lock() {
+        Ok(attempts) => attempts,
+        Err(_) => return (StatusCode::INTERNAL_SERVER_ERROR, "Login unavailable").into_response(),
+    };
+    if let Some(until) = attempts.blocked_until {
+        if until > Instant::now() {
+            return (
+                StatusCode::TOO_MANY_REQUESTS,
+                "Too many attempts; try again in a minute",
+            )
+                .into_response();
+        }
+        *attempts = LoginAttempts::default();
+    }
+    let hash: [u8; 32] = Sha256::digest(input.password.as_bytes()).into();
+    if !bool::from(hash.ct_eq(&app.password_hash)) {
+        attempts.failures += 1;
+        if attempts.failures >= 5 {
+            attempts.blocked_until = Some(Instant::now() + Duration::from_secs(60));
+        }
+        return (StatusCode::UNAUTHORIZED, "Incorrect password").into_response();
+    }
+    *attempts = LoginAttempts::default();
+    drop(attempts);
+    let mut bytes = [0; 32];
+    if getrandom::fill(&mut bytes).is_err() {
+        return (StatusCode::INTERNAL_SERVER_ERROR, "Cannot create session").into_response();
+    }
+    let token = URL_SAFE_NO_PAD.encode(bytes);
+    let mut sessions = match app.sessions.lock() {
+        Ok(sessions) => sessions,
+        Err(_) => return (StatusCode::INTERNAL_SERVER_ERROR, "Login unavailable").into_response(),
+    };
+    sessions.retain(|_, expiry| *expiry > Instant::now());
+    if sessions.len() >= 128 {
+        return (StatusCode::SERVICE_UNAVAILABLE, "Too many active sessions").into_response();
+    }
+    sessions.insert(
+        token.clone(),
+        Instant::now() + Duration::from_secs(12 * 60 * 60),
+    );
+    let secure = if app.secure_cookie { "; Secure" } else { "" };
+    let cookie = format!(
+        "importer_session={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=43200{secure}"
+    );
+    (StatusCode::NO_CONTENT, [(header::SET_COOKIE, cookie)]).into_response()
+}
+
+async fn logout(State(app): State<App>, headers: http::HeaderMap) -> Response {
+    if let Some(token) = session_token(&headers) {
+        match app.sessions.lock() {
+            Ok(mut sessions) => {
+                sessions.remove(token);
+            }
+            Err(error) => {
+                eprintln!("Failed to lock sessions: {error}");
+                return (StatusCode::INTERNAL_SERVER_ERROR, "Logout failed").into_response();
+            }
+        }
+    }
+    (
+        StatusCode::NO_CONTENT,
+        [(
+            header::SET_COOKIE,
+            "importer_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0",
+        )],
+    )
+        .into_response()
+}
+
+async fn login_page() -> Html<&'static str> {
+    Html(include_str!("../web/login.html"))
+}
+
+async fn login_script() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        include_str!("../web/login.ts"),
+    )
 }
 
 async fn index() -> Html<&'static str> {
@@ -156,54 +250,77 @@ async fn history(State(app): State<App>) -> Result<Json<Vec<Job>>, (StatusCode, 
 
 async fn events(
     State(app): State<App>,
+    headers: http::HeaderMap,
 ) -> Sse<impl tokio_stream::Stream<Item = Result<Event, Infallible>>> {
     let interval = tokio::time::interval(Duration::from_secs(2));
-    Sse::new(IntervalStream::new(interval).map(move |_| {
-        let data = app
-            .db
-            .lock()
-            .map_err(db_error)
-            .and_then(|db| jobs(&db))
-            .and_then(|jobs| serde_json::to_string(&jobs).map_err(db_error));
-        Ok(match data {
-            Ok(data) => Event::default().event("jobs").data(data),
-            Err(error) => Event::default().event("failure").data(error),
-        })
-    }))
+    let session_app = app.clone();
+    Sse::new(
+        IntervalStream::new(interval)
+            .take_while(move |_| valid_session(&session_app, &headers))
+            .map(move |_| {
+                let data = app
+                    .db
+                    .lock()
+                    .map_err(db_error)
+                    .and_then(|db| jobs(&db))
+                    .and_then(|jobs| serde_json::to_string(&jobs).map_err(db_error));
+                Ok(match data {
+                    Ok(data) => Event::default().event("jobs").data(data),
+                    Err(error) => Event::default().event("failure").data(error),
+                })
+            }),
+    )
 }
 
-async fn start(State(app): State<App>) -> Result<StatusCode, (StatusCode, String)> {
+#[derive(Deserialize)]
+struct ImportRequest {
+    folder: String,
+}
+
+fn validate_folder(folder: &str) -> Result<(), String> {
+    if folder.is_empty()
+        || folder.len() > 120
+        || folder.trim() != folder
+        || folder.starts_with('.')
+        || folder.ends_with('.')
+        || !folder
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | ' '))
+    {
+        return Err(
+            "Use a folder name with letters, numbers, spaces, dots, underscores or hyphens".into(),
+        );
+    }
+    Ok(())
+}
+
+async fn start(
+    State(app): State<App>,
+    Json(input): Json<ImportRequest>,
+) -> Result<StatusCode, (StatusCode, String)> {
+    validate_folder(&input.folder).map_err(|error| (StatusCode::BAD_REQUEST, error))?;
     let id = {
         let db = app
             .db
             .lock()
             .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, db_error(e)))?;
-        let active: bool = db
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM jobs WHERE status = 'running')",
-                [],
-                |row| row.get(0),
-            )
-            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, db_error(e)))?;
+        let active =
+            db::active(&db).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, db_error(e)))?;
         if active {
             return Err((StatusCode::CONFLICT, "An import is already running".into()));
         }
-        db.execute("INSERT INTO jobs (status) VALUES ('running')", [])
-            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, db_error(e)))?;
-        db.last_insert_rowid()
+        db::insert(&db, &input.folder)
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, db_error(e)))?
     };
     tokio::task::spawn_blocking(move || {
-        let result = run_import(&app, id);
+        let result = run_import(&app, id, &input.folder);
         match app.db.lock() {
             Ok(db) => {
                 let (status, error) = match result {
                     Ok(()) => ("completed", String::new()),
                     Err(error) => ("failed", error),
                 };
-                if let Err(error) = db.execute(
-                    "UPDATE jobs SET status = ?1, error = ?2 WHERE id = ?3",
-                    params![status, error, id],
-                ) {
+                if let Err(error) = db::finish(&db, id, status, &error) {
                     eprintln!("Failed to record job result: {error}");
                 }
             }
@@ -221,15 +338,11 @@ fn update(
     current: &str,
 ) -> Result<(), String> {
     let db = db.lock().map_err(db_error)?;
-    db.execute(
-        "UPDATE jobs SET total = ?1, completed = ?2, current = ?3 WHERE id = ?4",
-        params![total as i64, completed as i64, current, id],
-    )
-    .map_err(db_error)?;
-    Ok(())
+    db::progress(&db, id, total, completed, current).map_err(db_error)
 }
 
-fn run_import(app: &App, id: i64) -> Result<(), String> {
+fn run_import(app: &App, id: i64, folder: &str) -> Result<(), String> {
+    validate_folder(folder)?;
     let root = fs::canonicalize(&app.source).map_err(|e| format!("Source unavailable: {e}"))?;
     let destination =
         fs::canonicalize(&app.destination).map_err(|e| format!("Destination unavailable: {e}"))?;
@@ -264,9 +377,23 @@ fn run_import(app: &App, id: i64) -> Result<(), String> {
         return Err("DCIM contains no files".into());
     }
     files.sort();
+    let output = destination.join(folder);
+    fs::create_dir(&output)
+        .map_err(|error| format!("Cannot create import folder {folder}: {error}"))?;
     for (index, source) in files.iter().enumerate() {
-        let relative = source.strip_prefix(&root).map_err(db_error)?;
-        let target = destination.join(relative);
+        let relative = source.strip_prefix(&dcim).map_err(db_error)?;
+        let extension = source.extension().and_then(|s| s.to_str()).unwrap_or("");
+        let category = if extension.eq_ignore_ascii_case("hif") {
+            "HEIC"
+        } else if extension.eq_ignore_ascii_case("raf") {
+            "RAF"
+        } else {
+            "Other"
+        };
+        let mut target = output.join(category).join(relative);
+        if extension.eq_ignore_ascii_case("hif") {
+            target.set_extension("heic");
+        }
         let parent = target.parent().ok_or("Destination has no parent")?;
         prepare_destination(&destination, parent)?;
         update(&app.db, id, files.len(), index, &relative.to_string_lossy())?;
@@ -300,21 +427,16 @@ fn prepare_destination(root: &Path, parent: &Path) -> Result<(), String> {
 }
 
 fn initialize(path: &Path) -> Result<Connection, String> {
-    let db = Connection::open(path).map_err(db_error)?;
-    db.execute_batch("PRAGMA journal_mode=WAL;
-        CREATE TABLE IF NOT EXISTS jobs (
-            id INTEGER PRIMARY KEY, status TEXT NOT NULL, total INTEGER NOT NULL DEFAULT 0,
-            completed INTEGER NOT NULL DEFAULT 0, current TEXT NOT NULL DEFAULT '',
-            error TEXT NOT NULL DEFAULT '', created TEXT NOT NULL DEFAULT (datetime('now'))
-        );
-        UPDATE jobs SET status = 'interrupted', error = 'Service restarted during import' WHERE status = 'running';")
-        .map_err(db_error)?;
-    Ok(db)
+    db::open(path).map_err(db_error)
 }
 
 fn router(app: App) -> Router {
     Router::new()
         .route("/", get(index))
+        .route("/login", get(login_page))
+        .route("/login.js", get(login_script))
+        .route("/api/login", post(login))
+        .route("/api/logout", post(logout))
         .route("/app.js", get(script))
         .route("/style.css", get(css))
         .route("/api/jobs", get(history))
@@ -327,8 +449,8 @@ fn router(app: App) -> Router {
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let password = std::env::var("IMPORTER_PASSWORD")?;
-    if password.len() < 16 || password.contains(':') {
-        return Err("IMPORTER_PASSWORD must contain at least 16 characters and no colon".into());
+    if password.chars().count() < 16 {
+        return Err("IMPORTER_PASSWORD must contain at least 16 characters".into());
     }
     let app = App {
         source: std::env::var("IMPORTER_SOURCE")
@@ -341,6 +463,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         db: Arc::new(Mutex::new(initialize(Path::new(
             &std::env::var("IMPORTER_DATABASE").unwrap_or_else(|_| "/data/importer.sqlite".into()),
         ))?)),
+        sessions: Arc::new(Mutex::new(HashMap::new())),
+        login_attempts: Arc::new(Mutex::new(LoginAttempts::default())),
+        secure_cookie: std::env::var("IMPORTER_INSECURE_COOKIES").as_deref() != Ok("1"),
     };
     let address = std::env::var("IMPORTER_LISTEN").unwrap_or_else(|_| "0.0.0.0:8080".into());
     let listener = tokio::net::TcpListener::bind(&address).await?;
@@ -360,14 +485,15 @@ mod tests {
         fs::create_dir_all(source.join("DCIM/100FUJI")).unwrap();
         fs::create_dir(&destination).unwrap();
         let db = initialize(&dir.path().join("db.sqlite")).unwrap();
-        db.execute("INSERT INTO jobs (status) VALUES ('running')", [])
-            .unwrap();
-        let id = db.last_insert_rowid();
+        let id = db::insert(&db, "test").unwrap();
         let app = App {
             source,
             destination,
             password_hash: [0; 32],
             db: Arc::new(Mutex::new(db)),
+            sessions: Arc::new(Mutex::new(HashMap::new())),
+            login_attempts: Arc::new(Mutex::new(LoginAttempts::default())),
+            secure_cookie: false,
         };
         (dir, app, id)
     }
@@ -377,17 +503,43 @@ mod tests {
         let (_dir, app, id) = setup();
         let source = app.source.join("DCIM/100FUJI/DSCF0001.RAF");
         fs::write(&source, b"raw").unwrap();
+        fs::write(app.source.join("DCIM/100FUJI/DSCF0001.HIF"), b"hif").unwrap();
+        fs::write(app.source.join("DCIM/100FUJI/movie.MOV"), b"video").unwrap();
         fs::write(app.source.join("ignored"), b"ignored").unwrap();
-        run_import(&app, id).unwrap();
+        run_import(&app, id, "2026-12-17_Tolles_Event").unwrap();
         assert_eq!(
-            fs::read(app.destination.join("DCIM/100FUJI/DSCF0001.RAF")).unwrap(),
+            fs::read(
+                app.destination
+                    .join("2026-12-17_Tolles_Event/RAF/100FUJI/DSCF0001.RAF")
+            )
+            .unwrap(),
             b"raw"
+        );
+        assert_eq!(
+            fs::read(
+                app.destination
+                    .join("2026-12-17_Tolles_Event/HEIC/100FUJI/DSCF0001.heic")
+            )
+            .unwrap(),
+            b"hif"
+        );
+        assert_eq!(
+            fs::read(
+                app.destination
+                    .join("2026-12-17_Tolles_Event/Other/100FUJI/movie.MOV")
+            )
+            .unwrap(),
+            b"video"
         );
         assert!(!app.destination.join("ignored").exists());
         fs::write(&source, b"changed").unwrap();
-        assert!(run_import(&app, id).is_err());
+        assert!(run_import(&app, id, "2026-12-17_Tolles_Event").is_err());
         assert_eq!(
-            fs::read(app.destination.join("DCIM/100FUJI/DSCF0001.RAF")).unwrap(),
+            fs::read(
+                app.destination
+                    .join("2026-12-17_Tolles_Event/RAF/100FUJI/DSCF0001.RAF")
+            )
+            .unwrap(),
             b"raw"
         );
         assert_eq!(fs::read(source).unwrap(), b"changed");
@@ -398,11 +550,29 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("db.sqlite");
         let db = initialize(&path).unwrap();
-        db.execute("INSERT INTO jobs (status) VALUES ('running')", [])
-            .unwrap();
+        db::insert(&db, "test").unwrap();
         drop(db);
         let db = initialize(&path).unwrap();
         assert_eq!(jobs(&db).unwrap()[0].status, "interrupted");
+    }
+
+    #[test]
+    fn rejects_unsafe_folder_names() {
+        for folder in [
+            "",
+            ".",
+            "..",
+            "../photos",
+            "/tmp",
+            "folder\\other",
+            "x\nother",
+            "name.",
+            ".hidden",
+        ] {
+            assert!(validate_folder(folder).is_err(), "{folder:?}");
+        }
+        assert!(validate_folder("2026-12-17_Tolles_Event").is_ok());
+        assert!(validate_folder("2026-12-17_Schöne Fotos").is_ok());
     }
 
     #[cfg(unix)]
@@ -413,11 +583,11 @@ mod tests {
         let external = dir.path().join("external");
         fs::create_dir(&external).unwrap();
         symlink(&external, app.source.join("DCIM/link")).unwrap();
-        assert!(run_import(&app, id).is_err());
+        assert!(run_import(&app, id, "test").is_err());
         fs::remove_file(app.source.join("DCIM/link")).unwrap();
         fs::write(app.source.join("DCIM/100FUJI/photo.jpg"), b"photo").unwrap();
-        symlink(&external, app.destination.join("DCIM")).unwrap();
-        assert!(run_import(&app, id).is_err());
+        symlink(&external, app.destination.join("test")).unwrap();
+        assert!(run_import(&app, id, "test").is_err());
         assert_eq!(fs::read_dir(external).unwrap().count(), 0);
     }
 
@@ -429,7 +599,6 @@ mod tests {
         let (_dir, mut app, _) = setup();
         app.password_hash = Sha256::digest(b"strong-test-password").into();
         let service = router(app);
-        let auth = format!("Basic {}", STANDARD.encode("admin:strong-test-password"));
         let missing = Request::builder()
             .uri("/api/jobs")
             .body(Body::empty())
@@ -443,22 +612,91 @@ mod tests {
             .uri("/api/import")
             .header("host", "nas.example")
             .header("origin", "https://evil.example")
-            .header("authorization", &auth)
-            .body(Body::empty())
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"folder":"test"}"#))
             .unwrap();
         assert_eq!(
             service.clone().oneshot(cross_site).await.unwrap().status(),
             StatusCode::FORBIDDEN
         );
+        let login = Request::builder()
+            .method("POST")
+            .uri("/api/login")
+            .header("host", "nas.example")
+            .header("origin", "https://nas.example")
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"password":"strong-test-password"}"#))
+            .unwrap();
+        let response = service.clone().oneshot(login).await.unwrap();
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        let cookie = response
+            .headers()
+            .get(header::SET_COOKIE)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap();
         let valid = Request::builder()
             .uri("/api/jobs")
-            .header("authorization", &auth)
+            .header("cookie", cookie)
             .body(Body::empty())
             .unwrap();
         assert_eq!(
-            service.oneshot(valid).await.unwrap().status(),
+            service.clone().oneshot(valid).await.unwrap().status(),
             StatusCode::OK
         );
+        let logout = Request::builder()
+            .method("POST")
+            .uri("/api/logout")
+            .header("host", "nas.example")
+            .header("origin", "https://nas.example")
+            .header("cookie", cookie)
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(
+            service.clone().oneshot(logout).await.unwrap().status(),
+            StatusCode::NO_CONTENT
+        );
+        let revoked = Request::builder()
+            .uri("/api/jobs")
+            .header("cookie", cookie)
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(
+            service.oneshot(revoked).await.unwrap().status(),
+            StatusCode::UNAUTHORIZED
+        );
+    }
+
+    #[tokio::test]
+    async fn repeated_failed_logins_are_throttled() {
+        use axum::body::Body;
+        use http::Request;
+        use tower::ServiceExt;
+        let (_dir, mut app, _) = setup();
+        app.password_hash = Sha256::digest(b"strong-test-password").into();
+        let service = router(app);
+        for attempt in 0..6 {
+            let request = Request::builder()
+                .method("POST")
+                .uri("/api/login")
+                .header("host", "nas.example")
+                .header("origin", "https://nas.example")
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"password":"wrong"}"#))
+                .unwrap();
+            let expected = if attempt < 5 {
+                StatusCode::UNAUTHORIZED
+            } else {
+                StatusCode::TOO_MANY_REQUESTS
+            };
+            assert_eq!(
+                service.clone().oneshot(request).await.unwrap().status(),
+                expected
+            );
+        }
     }
 
     #[tokio::test]
@@ -466,23 +704,38 @@ mod tests {
         use axum::body::Body;
         use http::Request;
         use tower::ServiceExt;
-        let (_dir, mut app, _) = setup();
-        app.db
-            .lock()
-            .unwrap()
-            .execute("DELETE FROM jobs", [])
-            .unwrap();
+        let (_dir, mut app, id) = setup();
+        db::finish(&app.db.lock().unwrap(), id, "failed", "").unwrap();
         app.password_hash = Sha256::digest(b"strong-test-password").into();
         fs::write(app.source.join("DCIM/100FUJI/picture.JPG"), b"image").unwrap();
         let service = router(app.clone());
-        let auth = format!("Basic {}", STANDARD.encode("admin:strong-test-password"));
+        let login = Request::builder()
+            .method("POST")
+            .uri("/api/login")
+            .header("host", "nas.example")
+            .header("origin", "https://nas.example")
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"password":"strong-test-password"}"#))
+            .unwrap();
+        let response = service.clone().oneshot(login).await.unwrap();
+        let cookie = response
+            .headers()
+            .get(header::SET_COOKIE)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .to_owned();
         let request = Request::builder()
             .method("POST")
             .uri("/api/import")
             .header("host", "nas.example")
             .header("origin", "https://nas.example")
-            .header("authorization", auth)
-            .body(Body::empty())
+            .header("cookie", cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"folder":"2026-12-17_Test"}"#))
             .unwrap();
         assert_eq!(
             service.oneshot(request).await.unwrap().status(),
@@ -501,7 +754,11 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(
-            fs::read(app.destination.join("DCIM/100FUJI/picture.JPG")).unwrap(),
+            fs::read(
+                app.destination
+                    .join("2026-12-17_Test/Other/100FUJI/picture.JPG")
+            )
+            .unwrap(),
             b"image"
         );
     }

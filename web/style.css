@@ -1,19 +1,38 @@
-:root { color-scheme: dark; font-family: system-ui, sans-serif; background: #10191a; color: #eef4ed; }
+:root { color-scheme: light; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #f5f4f0; color: #242824; }
 * { box-sizing: border-box; }
 body { margin: 0; }
-main { max-width: 760px; margin: auto; padding: 2rem 1rem 4rem; }
-header { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin-bottom: 2rem; }
-h1 { margin: .25rem 0; font-size: clamp(1.7rem, 5vw, 2.6rem); }
-h2 { font-size: 1.15rem; margin-top: 0; }
-.eyebrow { color: #a7c7ae; font-size: .75rem; letter-spacing: .12em; font-weight: 700; }
-.badge { border: 1px solid #64846c; border-radius: 2rem; padding: .35rem .7rem; font-size: .8rem; }
-.card { background: #1c2b2b; border: 1px solid #344843; border-radius: 1rem; padding: 1.3rem; margin-bottom: 1rem; }
-p, li { line-height: 1.55; }
-.notice { border-left: 3px solid #d5bd79; padding-left: .8rem; color: #e7dfc8; }
-button { cursor: pointer; border: 0; border-radius: .6rem; padding: .8rem 1.2rem; font-weight: 700; background: #b7deb8; color: #15241b; }
+.shell { max-width: 860px; margin: auto; padding: 0 28px 60px; }
+.topbar { height: 76px; display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #d6d7d0; }
+.brand { color: #292f2b; text-decoration: none; font-size: 12px; font-weight: 750; letter-spacing: .13em; }
+.page-heading { display: flex; align-items: end; justify-content: space-between; gap: 16px; margin-top: 54px; }
+.eyebrow { color: #68716a; letter-spacing: .12em; font-weight: 700; font-size: 10px; }
+h1 { margin: 8px 0 0; font-size: clamp(32px, 5vw, 46px); letter-spacing: -.04em; font-weight: 600; }
+h2 { font-size: 17px; margin: 0; font-weight: 600; }
+.intro { color: #626a63; line-height: 1.6; margin: 12px 0 38px; }
+.connection { color: #64746a; font-size: 12px; white-space: nowrap; padding-bottom: 7px; }
+.section { border-top: 1px solid #d6d7d0; padding: 25px 0 32px; }
+.section-heading { display: flex; gap: 16px; align-items: baseline; margin-bottom: 24px; }
+.section-number { color: #90978e; font-size: 11px; font-variant-numeric: tabular-nums; }
+label { display: block; font-size: 13px; font-weight: 650; margin-bottom: 8px; }
+.help { font-size: 13px; color: #6b736d; line-height: 1.55; margin: 0 0 12px; }
+.mono { font-family: ui-monospace, SFMono-Regular, monospace; font-size: .92em; }
+.form-row { display: flex; gap: 10px; margin: 16px 0; }
+input { min-width: 0; width: 100%; border: 1px solid #bec5bc; background: #fff; color: #242824; border-radius: 4px; padding: 12px; font: inherit; }
+input:focus-visible, button:focus-visible { outline: 2px solid #567d64; outline-offset: 2px; }
+button { cursor: pointer; border: 1px solid #263d30; border-radius: 4px; padding: 12px 20px; font: inherit; font-size: 13px; font-weight: 650; white-space: nowrap; color: white; background: #263d30; }
 button:disabled { opacity: .5; cursor: not-allowed; }
-progress { width: 100%; margin-top: 1rem; accent-color: #b7deb8; }
-ul { padding-left: 1.25rem; overflow-wrap: anywhere; }
-li { margin-bottom: .6rem; }
-#latest { overflow-wrap: anywhere; }
-footer { color: #a9bbb0; font-size: .85rem; }
+.text-button { padding: 8px 0; border: 0; background: none; color: #56625a; font-weight: 500; }
+.message { color: #87573d; font-size: 13px; min-height: 1em; margin: 10px 0 0; }
+progress { display: block; width: 100%; height: 5px; margin-top: 20px; accent-color: #537460; }
+.empty { font-size: 14px; color: #69716b; overflow-wrap: anywhere; }
+.history { list-style: none; padding: 0; margin: 0; color: #69716b; font-size: 13px; }
+.history li { padding: 12px 0; border-bottom: 1px solid #e1e2db; overflow-wrap: anywhere; }
+.history li strong, .history li span { display: block; line-height: 1.6; }
+.history li strong { color: #303832; font-weight: 600; }
+footer { color: #808781; font-size: 12px; padding-top: 24px; }
+.login-shell { min-height: 100vh; max-width: 440px; margin: auto; padding: 32px 28px; display: flex; flex-direction: column; }
+.login-content { margin: auto 0; padding: 60px 0; }
+.login-content .intro { margin-bottom: 32px; }
+.login-content input { margin-bottom: 14px; }
+.login-content button { width: 100%; }
+@media (max-width: 520px) { .shell { padding-inline: 20px; } .page-heading { margin-top: 38px; } .form-row { flex-direction: column; } .form-row button { width: 100%; } }
