@@ -2,6 +2,12 @@
 
 const form = document.getElementById("import-form");
 const folder = document.getElementById("folder");
+const expertMode = document.getElementById("expert-mode");
+const datedFields = document.getElementById("dated-fields");
+const expertFields = document.getElementById("expert-fields");
+const importDate = document.getElementById("import-date");
+const importName = document.getElementById("import-name");
+const preview = document.getElementById("folder-preview");
 const button = document.getElementById("import");
 const message = document.getElementById("message");
 const latest = document.getElementById("latest");
@@ -9,7 +15,32 @@ const progress = document.getElementById("progress");
 const history = document.getElementById("history");
 const connection = document.getElementById("connection");
 const date = new Date();
-folder.value = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}_Import`;
+importDate.value = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+
+function chosenFolder() {
+  if (expertMode.checked) return folder.value;
+  const name = importName.value.trim().replace(/\s+/g, "_");
+  return importDate.value && name ? `${importDate.value}_${name}` : "";
+}
+
+function updateNaming() {
+  const expert = expertMode.checked;
+  datedFields.hidden = expert;
+  expertFields.hidden = !expert;
+  importDate.disabled = expert;
+  importName.disabled = expert;
+  folder.disabled = !expert;
+  importName.setCustomValidity("");
+  preview.textContent = chosenFolder() || (expert ? "Enter a folder name" : "Choose a date and enter a name");
+}
+
+for (const radio of form.querySelectorAll('input[name="naming-mode"]')) {
+  radio.addEventListener("change", updateNaming);
+}
+for (const field of [importDate, importName, folder]) {
+  field.addEventListener("input", updateNaming);
+}
+updateNaming();
 
 function render(jobs) {
   history.replaceChildren();
@@ -39,13 +70,18 @@ function render(jobs) {
 
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
+  if (!expertMode.checked && !importName.value.trim()) {
+    importName.setCustomValidity("Enter a name.");
+    importName.reportValidity();
+    return;
+  }
   button.disabled = true;
   message.textContent = "Starting import…";
   try {
     const response = await fetch("/api/import", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ folder: folder.value }),
+      body: JSON.stringify({ folder: chosenFolder() }),
     });
     if (response.status === 401) return window.location.assign("/login");
     if (!response.ok) throw new Error(await response.text());

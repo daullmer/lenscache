@@ -384,11 +384,11 @@ fn run_import(app: &App, id: i64, folder: &str) -> Result<(), String> {
         let relative = source.strip_prefix(&dcim).map_err(db_error)?;
         let extension = source.extension().and_then(|s| s.to_str()).unwrap_or("");
         let category = if extension.eq_ignore_ascii_case("hif") {
-            "HEIC"
+            "heic"
         } else if extension.eq_ignore_ascii_case("raf") {
-            "RAF"
+            "raw"
         } else {
-            "Other"
+            "other"
         };
         let mut target = output.join(category).join(relative);
         if extension.eq_ignore_ascii_case("hif") {
@@ -504,13 +504,15 @@ mod tests {
         let source = app.source.join("DCIM/100FUJI/DSCF0001.RAF");
         fs::write(&source, b"raw").unwrap();
         fs::write(app.source.join("DCIM/100FUJI/DSCF0001.HIF"), b"hif").unwrap();
+        fs::write(app.source.join("DCIM/100FUJI/DSCF0002.hIf"), b"hif2").unwrap();
+        fs::write(app.source.join("DCIM/100FUJI/DSCF0002.raf"), b"raw2").unwrap();
         fs::write(app.source.join("DCIM/100FUJI/movie.MOV"), b"video").unwrap();
         fs::write(app.source.join("ignored"), b"ignored").unwrap();
         run_import(&app, id, "2026-12-17_Tolles_Event").unwrap();
         assert_eq!(
             fs::read(
                 app.destination
-                    .join("2026-12-17_Tolles_Event/RAF/100FUJI/DSCF0001.RAF")
+                    .join("2026-12-17_Tolles_Event/raw/100FUJI/DSCF0001.RAF")
             )
             .unwrap(),
             b"raw"
@@ -518,7 +520,7 @@ mod tests {
         assert_eq!(
             fs::read(
                 app.destination
-                    .join("2026-12-17_Tolles_Event/HEIC/100FUJI/DSCF0001.heic")
+                    .join("2026-12-17_Tolles_Event/heic/100FUJI/DSCF0001.heic")
             )
             .unwrap(),
             b"hif"
@@ -526,7 +528,23 @@ mod tests {
         assert_eq!(
             fs::read(
                 app.destination
-                    .join("2026-12-17_Tolles_Event/Other/100FUJI/movie.MOV")
+                    .join("2026-12-17_Tolles_Event/heic/100FUJI/DSCF0002.heic")
+            )
+            .unwrap(),
+            b"hif2"
+        );
+        assert_eq!(
+            fs::read(
+                app.destination
+                    .join("2026-12-17_Tolles_Event/raw/100FUJI/DSCF0002.raf")
+            )
+            .unwrap(),
+            b"raw2"
+        );
+        assert_eq!(
+            fs::read(
+                app.destination
+                    .join("2026-12-17_Tolles_Event/other/100FUJI/movie.MOV")
             )
             .unwrap(),
             b"video"
@@ -537,7 +555,7 @@ mod tests {
         assert_eq!(
             fs::read(
                 app.destination
-                    .join("2026-12-17_Tolles_Event/RAF/100FUJI/DSCF0001.RAF")
+                    .join("2026-12-17_Tolles_Event/raw/100FUJI/DSCF0001.RAF")
             )
             .unwrap(),
             b"raw"
@@ -756,7 +774,7 @@ mod tests {
         assert_eq!(
             fs::read(
                 app.destination
-                    .join("2026-12-17_Test/Other/100FUJI/picture.JPG")
+                    .join("2026-12-17_Test/other/100FUJI/picture.JPG")
             )
             .unwrap(),
             b"image"

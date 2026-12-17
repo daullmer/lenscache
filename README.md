@@ -13,20 +13,22 @@ files.
 
 ## What an import looks like
 
-Choose a new folder name in the app, such as `2026-12-17_Tolles_Event`:
+Choose a date (today by default) and a name, or enter a complete folder name
+in expert mode. For example, `2026-12-17` and `Tolles Event` produce:
 
 ```text
 Pictures/
 └── 2026-12-17_Tolles_Event/
-    ├── HEIC/100FUJI/DSCF0001.heic
-    ├── RAF/100FUJI/DSCF0001.RAF
-    └── Other/100FUJI/DSCF0002.JPG
+    ├── heic/100FUJI/DSCF0001.heic
+    ├── raw/100FUJI/DSCF0001.RAF
+    └── other/100FUJI/DSCF0002.JPG
 ```
 
 The app scans all regular files under `DCIM` and preserves their camera
 subfolders. HIF files are **renamed**, not converted; their bytes are unchanged,
 so changing the extension does not guarantee compatibility. Other files,
-including video, go into `Other/`. An existing import folder is never reused.
+including video, go into `other/`. Spaces in the date-and-name mode become
+underscores. An existing import folder is never reused.
 An interrupted or failed import may leave verified files in its new folder;
 the job history reports the error and a new folder name is required to retry.
 

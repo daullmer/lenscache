@@ -15,10 +15,24 @@
     <section class="section">
       <div class="section-heading"><span class="section-number">01</span><h2>Destination</h2></div>
       <form id="import-form">
-        <label for="folder">Folder name</label>
-        <p class="help">Choose a name for this import, for example <span class="mono">2026-12-17_Tolles_Event</span>.</p>
-        <div class="form-row"><input id="folder" name="folder" required maxlength="120" autocomplete="off"><button id="import" type="submit">Start import</button></div>
-        <p class="help">HIF files go to <span class="mono">HEIC/</span> with a .heic extension; RAF files go to <span class="mono">RAF/</span>. Other files go to <span class="mono">Other/</span>.</p>
+        <fieldset class="naming-mode">
+          <legend>Folder naming</legend>
+          <label><input type="radio" name="naming-mode" value="dated" checked> Date and name</label>
+          <label><input id="expert-mode" type="radio" name="naming-mode" value="expert"> Expert: custom folder name</label>
+        </fieldset>
+        <div id="dated-fields" class="naming-fields">
+          <div class="form-row">
+            <div class="date-field"><label for="import-date">Date</label><input id="import-date" type="date" required></div>
+            <div class="name-field"><label for="import-name">Name</label><input id="import-name" required maxlength="120" autocomplete="off" placeholder="Tolles Event"></div>
+          </div>
+        </div>
+        <div id="expert-fields" class="naming-fields" hidden>
+          <label for="folder">Complete folder name</label>
+          <input id="folder" required disabled maxlength="120" autocomplete="off" placeholder="2026-12-17_Tolles_Event">
+        </div>
+        <p class="help">Folder: <span id="folder-preview" class="mono" aria-live="polite">Choose a date and enter a name</span></p>
+        <button id="import" type="submit">Start import</button>
+        <p class="help file-note">HIF files go to <span class="mono">heic/</span> with a .heic extension; RAF files go to <span class="mono">raw/</span>. Other files go to <span class="mono">other/</span>.</p>
         <p id="message" class="message" role="status" aria-live="polite"></p>
       </form>
     </section>
