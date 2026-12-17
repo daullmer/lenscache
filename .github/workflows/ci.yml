@@ -39,5 +39,23 @@ jobs:
         with:
           context: .
           platforms: linux/amd64
-          push: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+          load: true
           tags: ghcr.io/daullmer/fuji-sd-nas-importer:latest
+      - name: Smoke test image
+        run: |
+          docker run -d --name importer-smoke \
+            -p 127.0.0.1:18080:8080 \
+            --tmpfs /data:uid=10001,gid=10001 \
+            -e IMPORTER_PASSWORD=only-a-test-password \
+            ghcr.io/daullmer/fuji-sd-nas-importer:latest
+          trap 'docker logs importer-smoke; docker rm -f importer-smoke >/dev/null' EXIT
+          for attempt in $(seq 1 30); do
+            if curl -fsS -u admin:only-a-test-password http://127.0.0.1:18080/api/jobs; then
+              exit 0
+            fi
+            sleep 1
+          done
+          exit 1
+      - name: Publish image
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        run: docker push ghcr.io/daullmer/fuji-sd-nas-importer:latest
