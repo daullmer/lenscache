@@ -49,16 +49,24 @@ umask 077
 cp .env.example .env
 chmod 600 .env
 nano .env
-docker compose pull
-docker compose up -d
+unset IMPORTER_PASSWORD IMPORTER_CARD_PATH IMPORTER_PICTURES_PATH \
+  IMPORTER_DATA_PATH IMPORTER_READER_SYSFS IMPORTER_INSECURE_COOKIES
+docker compose --env-file .env -f docker-compose.yml config -q
+docker compose --env-file .env -f docker-compose.yml pull
+docker compose --env-file .env -f docker-compose.yml up -d
 ```
 
 Fill in the required values in `.env`; do not overwrite an existing `.env`
-when copying the template. Compose reads it automatically. Single-quote the
+when copying the template. Run these commands in the directory containing
+both `.env` and the repository's `docker-compose.yml`. The explicit
+`--env-file` supplies values for Compose interpolation, including the host
+volume paths. Single-quote the
 password to prevent `$` from being interpreted; escape a single quote in the
 password as `\'`. The file contains a password, so keep it private and do not
 commit or share it. The GHCR token is separate and does not go in this file.
-Already exported shell variables take precedence over values in `.env`.
+Already exported shell variables take precedence over values in `.env`, so
+the commands above unset any left over from an earlier setup. Avoid sharing
+the output of `docker compose config` without `-q`: it contains the password.
 
 | Variable | Purpose |
 | --- | --- |
