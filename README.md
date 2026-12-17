@@ -6,10 +6,10 @@ files.
 
 > **Current limitation**
 >
-> The app cannot mount or detect a card yet. It requires an already mounted
-> card and a manual start. Container-managed mounting is planned but has not
-> been implemented or tested on the NAS. Automatic imports and deletion are
-> not available.
+> The app cannot mount a card yet. It requires an already mounted card and a
+> manual start. Reader detection is informational only. Container-managed
+> mounting has not been implemented or tested on the NAS. Automatic imports
+> and deletion are not available.
 
 ## What an import looks like
 
@@ -52,8 +52,8 @@ Docker to GHCR with an account allowed to pull the package, then configure:
 | `IMPORTER_READER_SYSFS` | Optional Linux sysfs path of the reader's USB port, for detection only |
 
 Set these variables in your deployment environment or an untracked local
-`.env` file, then run `docker compose up -d`. The Compose file binds port 8080
-to loopback and drops container capabilities. UID/GID `10001` needs read
+`.env` file, then run `docker compose up -d`. `docker-compose.yml` binds host
+port 18764 to loopback and drops container capabilities. UID/GID `10001` needs read
 access to the card and write access to the pictures and database directories.
 The source and destination must be separate, trusted directories. A bind mount
 does not automatically pick up a card mounted later: mount it before starting
@@ -77,14 +77,14 @@ printf 'sample' > "$TEST_DIR/card/DCIM/test.HIF"
 echo "Test files: $TEST_DIR"
 IMPORTER_PASSWORD=only-a-test-password \
 IMPORTER_INSECURE_COOKIES=1 \
-IMPORTER_LISTEN=127.0.0.1:8080 \
+IMPORTER_LISTEN=127.0.0.1:18764 \
 IMPORTER_SOURCE="$TEST_DIR/card" \
 IMPORTER_DESTINATION="$TEST_DIR/photos" \
 IMPORTER_DATABASE="$TEST_DIR/data/importer.sqlite" \
 cargo run --locked
 ```
 
-Open [localhost:8080](http://127.0.0.1:8080), sign in with
+Open [localhost:18764](http://127.0.0.1:18764), sign in with
 `only-a-test-password`, and start an import. Stop the service with Ctrl+C.
 This tests neither card mounting nor real hardware.
 
