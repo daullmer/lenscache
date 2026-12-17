@@ -41,7 +41,24 @@ backup.
 
 The private image is published at
 `ghcr.io/daullmer/fuji-sd-nas-importer:latest` for `linux/amd64`. Authenticate
-Docker to GHCR with an account allowed to pull the package, then configure:
+Docker to GHCR with an account allowed to pull the package, then configure
+the app:
+
+```bash
+umask 077
+cp .env.example .env
+chmod 600 .env
+nano .env
+docker compose pull
+docker compose up -d
+```
+
+Fill in the required values in `.env`; do not overwrite an existing `.env`
+when copying the template. Compose reads it automatically. Single-quote the
+password to prevent `$` from being interpreted; escape a single quote in the
+password as `\'`. The file contains a password, so keep it private and do not
+commit or share it. The GHCR token is separate and does not go in this file.
+Already exported shell variables take precedence over values in `.env`.
 
 | Variable | Purpose |
 | --- | --- |
@@ -50,11 +67,11 @@ Docker to GHCR with an account allowed to pull the package, then configure:
 | `IMPORTER_PICTURES_PATH` | Host pictures directory |
 | `IMPORTER_DATA_PATH` | Persistent directory for SQLite job history |
 | `IMPORTER_READER_SYSFS` | Optional Linux sysfs path of the reader's USB port, for detection only |
+| `IMPORTER_INSECURE_COOKIES` | Set to `1` only for local HTTP testing; otherwise keep `0` |
 
-Set these variables in your deployment environment or an untracked local
-`.env` file, then run `docker compose up -d`. `docker-compose.yml` binds host
-port 18764 to loopback and drops container capabilities. UID/GID `10001` needs read
-access to the card and write access to the pictures and database directories.
+`docker-compose.yml` binds host port 18764 to loopback and drops container
+capabilities. UID/GID `10001` needs read access to the card and write access to
+the pictures and database directories.
 The source and destination must be separate, trusted directories. A bind mount
 does not automatically pick up a card mounted later: mount it before starting
 the app and restart the app when changing cards.
