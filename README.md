@@ -141,6 +141,13 @@ hot-plug behavior and card-removal handling for container-managed mounting
 remain unverified on that system. The current Compose example deliberately
 grants no device access or mount privileges.
 
+In one host-side insertion/removal observation, `/dev/sde` (8:64) and its
+exFAT partition `/dev/sde1` (8:65) appeared together and both disappeared on
+removal. Block-device uevents identified the same USB port. This does not
+establish that those numbers will remain available or refer to the reader
+after a reboot, another device insertion, or a later card swap. The observed
+Docker configuration uses cgroup v2, AppArmor, and the built-in seccomp profile.
+
 For this reader, the reported USB device path is
 `/sys/devices/pci0000:00/0000:00:0d.0/usb2/2-3`. Setting
 `IMPORTER_READER_SYSFS` to that path enables an informational reader status in
@@ -155,7 +162,10 @@ requires the separate, already mounted card path described above. Detection is
 untested on the NAS and must not be used as proof of card identity. Enabling
 automatic mounting will require a separately reviewed device-access design:
 granting access to all block devices with major 8 would also expose the NAS's
-SATA disks.
+SATA disks. A fixed device-number rule alone is not tied to the reader port and
+could grant access to a different device if its number is reused. Mounting in
+the container also requires addressing mount privileges and the security
+profiles; neither device access nor mount privileges have been enabled.
 
 CI tests the Rust code, builds the image and smoke-tests its login before
 publishing from `main`. Pull requests build and test without publishing.
