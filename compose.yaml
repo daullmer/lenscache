@@ -7,6 +7,7 @@ services:
     environment:
       IMPORTER_PASSWORD: "${IMPORTER_PASSWORD:?Set a strong importer password}"
       IMPORTER_INSECURE_COOKIES: "${IMPORTER_INSECURE_COOKIES:-0}"
+      IMPORTER_READER_SYSFS: "${IMPORTER_READER_SYSFS:-}"
     volumes:
       - type: bind
         source: "${IMPORTER_CARD_PATH:?Set the mounted card path}"

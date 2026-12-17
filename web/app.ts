@@ -14,6 +14,7 @@ const latest = document.getElementById("latest");
 const progress = document.getElementById("progress");
 const history = document.getElementById("history");
 const connection = document.getElementById("connection");
+const readerStatus = document.getElementById("reader-status");
 const date = new Date();
 importDate.value = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 
@@ -41,6 +42,27 @@ for (const field of [importDate, importName, folder]) {
   field.addEventListener("input", updateNaming);
 }
 updateNaming();
+
+async function updateReader() {
+  try {
+    const response = await fetch("/api/reader");
+    if (response.status === 401) return window.location.assign("/login");
+    if (!response.ok) throw new Error(await response.text());
+    const status = await response.json();
+    const labels = {
+      not_configured: "Reader detection is not configured. The card must already be mounted.",
+      reader_absent: "The configured reader is not currently visible.",
+      no_partition: "Reader detected; no card partition found.",
+      partition_detected: "Card partition detected. Automatic mounting is not available yet.",
+      ambiguous: "Multiple partitions detected. Automatic mounting is not available.",
+    };
+    readerStatus.textContent = labels[status] || "Unknown reader status.";
+  } catch (error) {
+    readerStatus.textContent = `Reader status unavailable: ${error.message}`;
+  }
+}
+updateReader();
+setInterval(updateReader, 5000);
 
 function render(jobs) {
   history.replaceChildren();

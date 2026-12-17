@@ -49,6 +49,7 @@ Docker to GHCR with an account allowed to pull the package, then configure:
 | `IMPORTER_CARD_PATH` | Host path of an **already mounted** card |
 | `IMPORTER_PICTURES_PATH` | Host pictures directory |
 | `IMPORTER_DATA_PATH` | Persistent directory for SQLite job history |
+| `IMPORTER_READER_SYSFS` | Optional Linux sysfs path of the reader's USB port, for detection only |
 
 Set these variables in your deployment environment or an untracked local
 `.env` file, then run `docker compose up -d`. The Compose file binds port 8080
@@ -96,6 +97,22 @@ appeared as an unmounted exFAT partition on a Genesys Logic USB reader
 hot-plug behavior and card-removal handling for container-managed mounting
 remain unverified on that system. The current Compose example deliberately
 grants no device access or mount privileges.
+
+For this reader, the reported USB device path is
+`/sys/devices/pci0000:00/0000:00:0d.0/usb2/2-3`. Setting
+`IMPORTER_READER_SYSFS` to that path enables an informational reader status in
+the UI. Discovery checks the `05e3:0749` vendor and product IDs and looks for
+partitions under that specific port; it does not depend on a serial number,
+card UUID, or names such as `sde1`. Port paths can change after hardware or
+firmware changes. Ambiguous partitions and mismatched devices are reported
+instead of being selected.
+
+**Detection does not mount a card or select the import source.** The app still
+requires the separate, already mounted card path described above. Detection is
+untested on the NAS and must not be used as proof of card identity. Enabling
+automatic mounting will require a separately reviewed device-access design:
+granting access to all block devices with major 8 would also expose the NAS's
+SATA disks.
 
 CI tests the Rust code, builds the image and smoke-tests its login before
 publishing from `main`. Pull requests build and test without publishing.

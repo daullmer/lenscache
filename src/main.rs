@@ -24,6 +24,7 @@ use tokio_stream::{wrappers::IntervalStream, StreamExt};
 use walkdir::WalkDir;
 
 mod db;
+mod reader;
 
 #[derive(Clone)]
 struct App {
@@ -34,6 +35,7 @@ struct App {
     sessions: Arc<Mutex<HashMap<String, Instant>>>,
     login_attempts: Arc<Mutex<LoginAttempts>>,
     secure_cookie: bool,
+    reader_path: Option<PathBuf>,
 }
 
 #[derive(Default)]
@@ -248,6 +250,14 @@ async fn history(State(app): State<App>) -> Result<Json<Vec<Job>>, (StatusCode, 
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
 }
 
+async fn reader_status(
+    State(app): State<App>,
+) -> Result<Json<reader::ReaderStatus>, (StatusCode, String)> {
+    reader::status(app.reader_path.as_deref())
+        .map(Json)
+        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error))
+}
+
 async fn events(
     State(app): State<App>,
     headers: http::HeaderMap,
@@ -440,6 +450,7 @@ fn router(app: App) -> Router {
         .route("/app.js", get(script))
         .route("/style.css", get(css))
         .route("/api/jobs", get(history))
+        .route("/api/reader", get(reader_status))
         .route("/api/events", get(events))
         .route("/api/import", post(start))
         .layer(middleware::from_fn_with_state(app.clone(), authenticate))
@@ -466,6 +477,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         sessions: Arc::new(Mutex::new(HashMap::new())),
         login_attempts: Arc::new(Mutex::new(LoginAttempts::default())),
         secure_cookie: std::env::var("IMPORTER_INSECURE_COOKIES").as_deref() != Ok("1"),
+        reader_path: std::env::var_os("IMPORTER_READER_SYSFS")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from),
     };
     let address = std::env::var("IMPORTER_LISTEN").unwrap_or_else(|_| "0.0.0.0:8080".into());
     let listener = tokio::net::TcpListener::bind(&address).await?;
@@ -494,6 +508,7 @@ mod tests {
             sessions: Arc::new(Mutex::new(HashMap::new())),
             login_attempts: Arc::new(Mutex::new(LoginAttempts::default())),
             secure_cookie: false,
+            reader_path: None,
         };
         (dir, app, id)
     }
