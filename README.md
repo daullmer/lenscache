@@ -50,7 +50,8 @@ cp .env.example .env
 chmod 600 .env
 nano .env
 unset IMPORTER_PASSWORD IMPORTER_CARD_PATH IMPORTER_PICTURES_PATH \
-  IMPORTER_DATA_PATH IMPORTER_READER_SYSFS IMPORTER_INSECURE_COOKIES
+  IMPORTER_DATA_PATH IMPORTER_READER_SYSFS IMPORTER_INSECURE_COOKIES \
+  IMPORTER_UID IMPORTER_GID
 docker compose --env-file .env -f docker-compose.yml config -q
 docker compose --env-file .env -f docker-compose.yml pull
 docker compose --env-file .env -f docker-compose.yml up -d
@@ -74,12 +75,25 @@ the output of `docker compose config` without `-q`: it contains the password.
 | `IMPORTER_CARD_PATH` | Host path of an **already mounted** card |
 | `IMPORTER_PICTURES_PATH` | Host pictures directory |
 | `IMPORTER_DATA_PATH` | Persistent directory for SQLite job history |
+| `IMPORTER_UID`, `IMPORTER_GID` | Numeric NAS identity for the container, default `10001:10001` |
 | `IMPORTER_READER_SYSFS` | Optional Linux sysfs path of the reader's USB port, for detection only |
 | `IMPORTER_INSECURE_COOKIES` | Set to `1` only for local HTTP testing; otherwise keep `0` |
 
 `docker-compose.yml` binds host port 18764 to loopback and drops container
-capabilities. UID/GID `10001` needs read access to the card and write access to
-the pictures and database directories.
+capabilities. The configured UID/GID needs read access to the card and write
+access to the pictures and database directories. Set `IMPORTER_UID` and
+`IMPORTER_GID` to the numeric identity that should create files, for example
+using `id -u USERNAME` and `id -g USERNAME` on the NAS. Changing this identity
+also requires access to the existing SQLite database and its directory.
+Check the NAS ACLs and user mapping rather than running the container as root.
+
+New directories and files use normal creation modes, allowing the filesystem's
+inheritable ACLs and umask to apply. Ownership comes from the container's
+configured identity and the filesystem, not from copying the parent owner.
+NFSv4 ACL inheritance and SMB access depend on the dataset configuration and
+must be checked on the NAS. Inherited access may also apply to hidden temporary
+files while an import is in progress; use a trusted destination. Existing
+imports are not changed.
 The source and destination must be separate, trusted directories. A bind mount
 does not automatically pick up a card mounted later: mount it before starting
 the app and restart the app when changing cards.
@@ -90,6 +104,10 @@ buffering. Never expose the app directly to the internet or send credentials
 over an unencrypted network. For local loopback-only testing over HTTP, set
 `IMPORTER_INSECURE_COOKIES=1`; do not use that setting for network access.
 Sessions are cleared when the service restarts.
+
+For diagnostics, run `docker compose --env-file .env -f docker-compose.yml logs -f`.
+Logs include import paths and filenames, progress, and errors; they do not
+include passwords or session tokens. Treat the logs as private.
 
 ## Local test without Docker
 

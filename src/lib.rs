@@ -3,6 +3,8 @@
 use sha2::{Digest, Sha256};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 const BUFFER_SIZE: usize = 128 * 1024;
@@ -25,7 +27,10 @@ pub fn copy_verified(source: &Path, destination: &Path) -> io::Result<()> {
         ));
     }
 
-    let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    builder.permissions(std::fs::Permissions::from_mode(0o666));
+    let mut temporary = builder.tempfile_in(parent)?;
     let mut copied_hash = Sha256::new();
     let mut buffer = vec![0; BUFFER_SIZE];
     loop {
@@ -109,5 +114,21 @@ mod tests {
         assert!(copy_verified(&dir.path().join("missing"), &destination).is_err());
         assert!(!destination.exists());
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn published_file_uses_normal_creation_permissions() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source");
+        let normal = dir.path().join("normal");
+        let destination = dir.path().join("destination");
+        fs::write(&source, b"photo").unwrap();
+        fs::write(&normal, b"photo").unwrap();
+        copy_verified(&source, &destination).unwrap();
+        assert_eq!(
+            fs::metadata(&destination).unwrap().permissions().mode() & 0o777,
+            fs::metadata(&normal).unwrap().permissions().mode() & 0o777
+        );
     }
 }

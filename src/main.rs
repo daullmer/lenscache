@@ -81,6 +81,7 @@ async fn authenticate(State(app): State<App>, request: Request, next: Next) -> R
             .as_deref()
             == host;
         if host.is_none() || origin.is_none() || !same_origin {
+            eprintln!("Rejected request: origin does not match host");
             return (StatusCode::FORBIDDEN, "Origin mismatch").into_response();
         }
     }
@@ -147,6 +148,7 @@ async fn login(State(app): State<App>, Json(input): Json<LoginRequest>) -> Respo
     };
     if let Some(until) = attempts.blocked_until {
         if until > Instant::now() {
+            eprintln!("Login rejected: temporarily rate limited");
             return (
                 StatusCode::TOO_MANY_REQUESTS,
                 "Too many attempts; try again in a minute",
@@ -158,6 +160,7 @@ async fn login(State(app): State<App>, Json(input): Json<LoginRequest>) -> Respo
     let hash: [u8; 32] = Sha256::digest(input.password.as_bytes()).into();
     if !bool::from(hash.ct_eq(&app.password_hash)) {
         attempts.failures += 1;
+        eprintln!("Login rejected: incorrect password");
         if attempts.failures >= 5 {
             attempts.blocked_until = Some(Instant::now() + Duration::from_secs(60));
         }
@@ -322,16 +325,23 @@ async fn start(
         db::insert(&db, &input.folder)
             .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, db_error(e)))?
     };
+    eprintln!("Import {id}: started folder {:?}", input.folder);
     tokio::task::spawn_blocking(move || {
         let result = run_import(&app, id, &input.folder);
+        let (status, error) = match result {
+            Ok(()) => {
+                eprintln!("Import {id}: completed");
+                ("completed", String::new())
+            }
+            Err(error) => {
+                eprintln!("Import {id}: failed: {error}");
+                ("failed", error)
+            }
+        };
         match app.db.lock() {
             Ok(db) => {
-                let (status, error) = match result {
-                    Ok(()) => ("completed", String::new()),
-                    Err(error) => ("failed", error),
-                };
                 if let Err(error) = db::finish(&db, id, status, &error) {
-                    eprintln!("Failed to record job result: {error}");
+                    eprintln!("Import {id}: failed to record job result: {error}");
                 }
             }
             Err(error) => eprintln!("Failed to lock job database: {error}"),
@@ -353,6 +363,7 @@ fn update(
 
 fn run_import(app: &App, id: i64, folder: &str) -> Result<(), String> {
     validate_folder(folder)?;
+    eprintln!("Import {id}: scanning source");
     let root = fs::canonicalize(&app.source).map_err(|e| format!("Source unavailable: {e}"))?;
     let destination =
         fs::canonicalize(&app.destination).map_err(|e| format!("Destination unavailable: {e}"))?;
@@ -387,6 +398,7 @@ fn run_import(app: &App, id: i64, folder: &str) -> Result<(), String> {
         return Err("DCIM contains no files".into());
     }
     files.sort();
+    eprintln!("Import {id}: found {} files", files.len());
     let output = destination.join(folder);
     fs::create_dir(&output)
         .map_err(|error| format!("Cannot create import folder {folder}: {error}"))?;
@@ -407,7 +419,14 @@ fn run_import(app: &App, id: i64, folder: &str) -> Result<(), String> {
         let parent = target.parent().ok_or("Destination has no parent")?;
         prepare_destination(&destination, parent)?;
         update(&app.db, id, files.len(), index, &relative.to_string_lossy())?;
+        eprintln!(
+            "Import {id}: copying file {}/{} {:?}",
+            index + 1,
+            files.len(),
+            relative
+        );
         copy_verified(source, &target).map_err(|e| format!("{}: {e}", relative.display()))?;
+        eprintln!("Import {id}: verified file {}/{}", index + 1, files.len());
         update(
             &app.db,
             id,
@@ -457,23 +476,46 @@ fn router(app: App) -> Router {
         .with_state(app)
 }
 
+#[cfg(target_os = "linux")]
+fn log_identity() {
+    match fs::read_to_string("/proc/self/status") {
+        Ok(status) => {
+            for field in ["Uid:", "Gid:"] {
+                match status.lines().find(|line| line.starts_with(field)) {
+                    Some(line) => eprintln!("Process identity: {line}"),
+                    None => eprintln!("Cannot determine process identity: {field} missing"),
+                }
+            }
+        }
+        Err(error) => eprintln!("Cannot inspect process identity: {error}"),
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let password = std::env::var("IMPORTER_PASSWORD")?;
     if password.chars().count() < 16 {
         return Err("IMPORTER_PASSWORD must contain at least 16 characters".into());
     }
+    let source = PathBuf::from(std::env::var("IMPORTER_SOURCE").unwrap_or_else(|_| "/card".into()));
+    let destination =
+        PathBuf::from(std::env::var("IMPORTER_DESTINATION").unwrap_or_else(|_| "/photos".into()));
+    let database = PathBuf::from(
+        std::env::var("IMPORTER_DATABASE").unwrap_or_else(|_| "/data/importer.sqlite".into()),
+    );
+    eprintln!(
+        "Starting importer: source={source:?} destination={destination:?} database={database:?}"
+    );
+    #[cfg(target_os = "linux")]
+    log_identity();
+    let db = initialize(&database).map_err(|error| {
+        std::io::Error::other(format!("Cannot open database {database:?}: {error}"))
+    })?;
     let app = App {
-        source: std::env::var("IMPORTER_SOURCE")
-            .unwrap_or_else(|_| "/card".into())
-            .into(),
-        destination: std::env::var("IMPORTER_DESTINATION")
-            .unwrap_or_else(|_| "/photos".into())
-            .into(),
+        source,
+        destination,
         password_hash: Sha256::digest(password.as_bytes()).into(),
-        db: Arc::new(Mutex::new(initialize(Path::new(
-            &std::env::var("IMPORTER_DATABASE").unwrap_or_else(|_| "/data/importer.sqlite".into()),
-        ))?)),
+        db: Arc::new(Mutex::new(db)),
         sessions: Arc::new(Mutex::new(HashMap::new())),
         login_attempts: Arc::new(Mutex::new(LoginAttempts::default())),
         secure_cookie: std::env::var("IMPORTER_INSECURE_COOKIES").as_deref() != Ok("1"),
@@ -481,6 +523,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .filter(|value| !value.is_empty())
             .map(PathBuf::from),
     };
+    match reader::status(app.reader_path.as_deref()) {
+        Ok(status) => eprintln!("Reader status: {status:?}"),
+        Err(error) => eprintln!("Reader detection failed: {error}"),
+    }
     let address = std::env::var("IMPORTER_LISTEN").unwrap_or_else(|_| "0.0.0.0:8080".into());
     let listener = tokio::net::TcpListener::bind(&address).await?;
     eprintln!("Listening on {address}");

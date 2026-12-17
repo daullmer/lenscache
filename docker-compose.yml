@@ -1,6 +1,7 @@
 services:
   importer:
     image: ghcr.io/daullmer/fuji-sd-nas-importer:latest
+    user: "${IMPORTER_UID:-10001}:${IMPORTER_GID:-10001}"
     restart: unless-stopped
     ports:
       - "127.0.0.1:18764:8080"
