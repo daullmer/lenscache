@@ -1,16 +1,42 @@
-# Card importer
+<p align="center">
+  <img src="web/logo.svg" alt="Lenscache logo" width="112" height="112">
+</p>
 
-A small, private web app for moving Fujifilm camera files into a photo library.
-Imports are **read-only**, verified with SHA-256, and never overwrite existing
-files.
+<h1 align="center">Lenscache</h1>
 
-> **Current limitation**
+<p align="center">
+  <strong>Slide in the SD card. Get your photos on the NAS, verified.</strong><br>
+  A small, private web app that moves Fujifilm camera files from a card reader
+  into your photo library, checks every byte, and gets out of the way.
+</p>
+
+---
+
+## Why Lenscache
+
+- **Hands-off card handling.** Insert the card and it is mounted read-only
+  automatically. After a successful import it is unmounted, so you can pull it out
+  safely.
+- **Verified copies.** Every file is copied to a temporary file, flushed, read back
+  and compared by SHA-256 with the source before it appears in your library.
+- **Never destructive.** Existing files are never overwritten, and the card is
+  never modified, formatted or deleted from. Deletion does not exist yet.
+- **Organised the way you shoot.** Photos land in `heic/`, `raw/` and `other/`
+  inside a dated folder, without the camera's `100_FUJI` clutter.
+- **Know what you are importing.** The UI shows how many files are on the card,
+  split into HIF, RAW and other, plus a preview. One checkbox imports only the HIF
+  photos.
+- **Phone friendly and private.** Password login, live progress, history, and a
+  single lightweight container with no cloud and no telemetry.
+
+> **Status**
 >
 > Imports always start manually; automatic imports and deletion are not
-> available. Automatic read-only card mounting and unmounting after a verified
-> import (`docker-compose.automount.yml`) are implemented and unit-tested, but
-> **not yet validated end to end on the NAS**. The default
-> `docker-compose.yml` still requires an already mounted card.
+> available. Automatic read-only mounting and unmounting
+> (`docker-compose.automount.yml`) completed one real import on the reported
+> DXP4800 Plus / TrueNAS SCALE 25.10.8 system; repeated hot-plug is still being
+> validated. It needs more privilege than the default setup, so read [Automatic mounting](#automatic-mounting-experimental) first. The default
+> `docker-compose.yml` expects an already mounted card.
 
 ## What an import looks like
 
@@ -25,12 +51,14 @@ Pictures/
     └── other/DSCF0002.JPG
 ```
 
-The app scans all regular files under `DCIM` and puts them directly into
+Lenscache scans all regular files under `DCIM` and puts them directly into
 `heic/`, `raw/` or `other/`; camera folders such as `100_FUJI` are dropped. If
 two files would get the same name (for example `DSCF0001.RAF` in two camera
-folders), the import fails before copying anything. The UI previews up to five files from the configured source. Reader
-detection and the configured source are independent: the preview does not
-prove that the detected card is mounted at the source path.
+folders), the import fails before copying anything. The UI shows the number of
+files on the source split into HIF, RAW and other, plus a preview of up to five.
+Tick **Only import HIF photos** to skip everything else. Without automatic
+mounting, reader detection and the configured source are independent: the
+preview does not prove that the detected card is mounted at the source path.
 HIF files are **renamed**, not converted; their bytes are unchanged,
 so changing the extension does not guarantee compatibility. Other files,
 including video, go into `other/`. Spaces in the date-and-name mode become
@@ -44,6 +72,9 @@ unchanged during an import. Verification is not a substitute for a separate
 backup.
 
 ## Run with Docker Compose
+
+> The project was renamed Lenscache; the repository, image and container names
+> keep the `fuji-sd-nas-importer` name.
 
 The private image is published at
 `ghcr.io/daullmer/fuji-sd-nas-importer:latest` for `linux/amd64`. Authenticate

@@ -16,6 +16,8 @@ const history = document.getElementById("history");
 const connection = document.getElementById("connection");
 const readerStatus = document.getElementById("reader-status");
 const sourcePreview = document.getElementById("source-preview");
+const sourceCounts = document.getElementById("source-counts");
+const heifOnly = document.getElementById("heif-only");
 const date = new Date();
 importDate.value = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 
@@ -45,6 +47,8 @@ for (const field of [importDate, importName, folder]) {
 updateNaming();
 
 let cardReady = true;
+let cardKey = "manual";
+let previewKey = "";
 let importRunning = false;
 
 function updateButton() {
@@ -69,6 +73,7 @@ async function updateReader() {
     const { reader: status, mount } = await response.json();
     if (mount) {
       cardReady = mount.phase === "mounted";
+      cardKey = `${mount.phase}:${mount.diskseq}`;
       updateButton();
       const label = mountLabels[mount.phase] || "Unknown card status.";
       const detail = mount.message && !["mounted", "no_card"].includes(mount.phase) ? ` ${mount.message}` : "";
@@ -91,8 +96,12 @@ async function updateReader() {
 }
 
 async function updateSourcePreview() {
+  // Counting walks the whole card, so a mounted card is only rescanned when it changes.
+  if (cardKey === previewKey && cardKey !== "manual") return;
+  previewKey = cardKey;
   if (!cardReady) {
     sourcePreview.replaceChildren();
+    sourceCounts.replaceChildren();
     const item = document.createElement("li");
     item.textContent = "No card is ready.";
     sourcePreview.appendChild(item);
@@ -104,6 +113,13 @@ async function updateSourcePreview() {
     if (!response.ok) throw new Error(await response.text());
     const result = await response.json();
     sourcePreview.replaceChildren();
+    sourceCounts.replaceChildren();
+    const { heif, raw, other } = result.counts;
+    for (const text of [`${heif + raw + other} files`, `${heif} HIF`, `${raw} RAW`, `${other} other`]) {
+      const badge = document.createElement("span");
+      badge.textContent = text;
+      sourceCounts.appendChild(badge);
+    }
     const entries = result.files.length ? result.files : ["No files found in DCIM."];
     if (result.more) entries.push("More files available…");
     for (const entry of entries) {
@@ -112,6 +128,8 @@ async function updateSourcePreview() {
       sourcePreview.appendChild(item);
     }
   } catch (error) {
+    previewKey = "";
+    sourceCounts.replaceChildren();
     sourcePreview.replaceChildren();
     const item = document.createElement("li");
     item.textContent = `Source unavailable: ${error.message}`;
@@ -166,7 +184,7 @@ form.addEventListener("submit", async (event) => {
     const response = await fetch("/api/import", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ folder: chosenFolder() }),
+      body: JSON.stringify({ folder: chosenFolder(), heif_only: heifOnly.checked }),
     });
     if (response.status === 401) return window.location.assign("/login");
     if (!response.ok) throw new Error(await response.text());

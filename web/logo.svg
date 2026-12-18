@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="Lenscache logo">
+  <rect width="128" height="128" rx="28" fill="#263d30"/>
+  <path d="M42 16h36l24 24v68a8 8 0 0 1-8 8H42a8 8 0 0 1-8-8V24a8 8 0 0 1 8-8z" fill="#f5f4f0"/>
+  <g fill="#263d30" opacity=".55"><rect x="46" y="24" width="4" height="12" rx="2"/><rect x="55" y="24" width="4" height="12" rx="2"/><rect x="64" y="24" width="4" height="12" rx="2"/></g>
+  <circle cx="68" cy="78" r="25" fill="#263d30"/>
+  <circle cx="68" cy="78" r="16" fill="none" stroke="#7fa58c" stroke-width="3"/>
+  <circle cx="68" cy="78" r="8" fill="#14211a"/>
+  <circle cx="63" cy="73" r="3.5" fill="#e0a04a"/>
+</svg>

@@ -3,18 +3,20 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Card importer</title>
+  <title>Lenscache</title>
+  <link rel="icon" href="/logo.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/style.css">
   <script defer src="/app.js"></script>
 </head>
 <body>
   <main class="shell">
-    <header class="topbar"><a class="brand" href="/">CARD IMPORTER</a><button id="logout" class="text-button" type="button">Sign out</button></header>
+    <header class="topbar"><a class="brand" href="/"><img src="/logo.svg" alt="" width="28" height="28">LENSCACHE</a><button id="logout" class="text-button" type="button">Sign out</button></header>
     <div class="page-heading"><div><p class="eyebrow">YOUR PHOTO LIBRARY</p><h1>Import a card</h1></div><span id="connection" class="connection">Connecting</span></div>
     <p class="intro">Copy your camera files into a new folder. Your card is never changed.</p>
     <section class="card-status" aria-labelledby="card-heading">
       <h2 id="card-heading">Card reader</h2>
       <p id="reader-status" class="help" role="status">Checking reader status…</p>
+      <p id="source-counts" class="counts" aria-live="polite"></p>
       <h3>Import source preview</h3>
       <p class="help">Files from the mounted card. Without automatic mounting this is the configured source, not necessarily the detected card.</p>
       <ul id="source-preview" class="source-preview" aria-live="polite"><li>Checking source…</li></ul>
@@ -37,6 +39,7 @@
           <label for="folder">Complete folder name</label>
           <input id="folder" required disabled maxlength="120" autocomplete="off" placeholder="2026-12-17_Tolles_Event">
         </div>
+        <label class="check"><input id="heif-only" type="checkbox"> Only import HIF photos (skip RAW, video and other files)</label>
         <p class="help">Folder: <span id="folder-preview" class="mono" aria-live="polite">Choose a date and enter a name</span></p>
         <button id="import" type="submit">Start import</button>
         <p class="help file-note">HIF files go to <span class="mono">heic/</span> with a .heic extension; RAF files go to <span class="mono">raw/</span>. Other files go to <span class="mono">other/</span>.</p>

@@ -13,6 +13,32 @@ use walkdir::WalkDir;
 pub(crate) struct SourcePreview {
     pub(crate) files: Vec<String>,
     pub(crate) more: bool,
+    pub(crate) counts: Counts,
+}
+
+#[derive(Serialize, Default, Debug, PartialEq, Eq)]
+pub(crate) struct Counts {
+    pub(crate) heif: usize,
+    pub(crate) raw: usize,
+    pub(crate) other: usize,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Category {
+    Heif,
+    Raw,
+    Other,
+}
+
+fn categorize(path: &Path) -> Category {
+    let extension = path.extension().and_then(|s| s.to_str()).unwrap_or("");
+    if extension.eq_ignore_ascii_case("hif") {
+        Category::Heif
+    } else if extension.eq_ignore_ascii_case("raf") {
+        Category::Raw
+    } else {
+        Category::Other
+    }
 }
 
 pub(crate) fn source_preview(source: &Path) -> Result<SourcePreview, String> {
@@ -25,14 +51,22 @@ pub(crate) fn source_preview(source: &Path) -> Result<SourcePreview, String> {
     }
 
     let mut files = Vec::new();
+    let mut more = false;
+    let mut counts = Counts::default();
     for entry in WalkDir::new(&dcim).follow_links(false) {
         let entry = entry.map_err(db_error)?;
         if entry.file_type().is_symlink() {
             return Err(format!("Symlink rejected: {}", entry.path().display()));
         }
         if entry.file_type().is_file() {
+            match categorize(entry.path()) {
+                Category::Heif => counts.heif += 1,
+                Category::Raw => counts.raw += 1,
+                Category::Other => counts.other += 1,
+            }
             if files.len() == 5 {
-                return Ok(SourcePreview { files, more: true });
+                more = true;
+                continue;
             }
             files.push(
                 entry
@@ -49,7 +83,11 @@ pub(crate) fn source_preview(source: &Path) -> Result<SourcePreview, String> {
             ));
         }
     }
-    Ok(SourcePreview { files, more: false })
+    Ok(SourcePreview {
+        files,
+        more,
+        counts,
+    })
 }
 
 pub(crate) fn validate_folder(folder: &str) -> Result<(), String> {
@@ -80,7 +118,7 @@ fn update(
     db::progress(&db, id, total, completed, current).map_err(db_error)
 }
 
-pub(crate) fn run_import(app: &App, id: i64, folder: &str) -> Result<(), String> {
+pub(crate) fn run_import(app: &App, id: i64, folder: &str, heif_only: bool) -> Result<(), String> {
     validate_folder(folder)?;
     eprintln!("Import {id}: scanning source");
     let root = fs::canonicalize(&app.source).map_err(|e| format!("Source unavailable: {e}"))?;
@@ -113,8 +151,15 @@ pub(crate) fn run_import(app: &App, id: i64, folder: &str) -> Result<(), String>
             ));
         }
     }
+    if heif_only {
+        files.retain(|file| categorize(file) == Category::Heif);
+    }
     if files.is_empty() {
-        return Err("DCIM contains no files".into());
+        return Err(if heif_only {
+            "DCIM contains no HIF files".into()
+        } else {
+            "DCIM contains no files".into()
+        });
     }
     files.sort();
     eprintln!("Import {id}: found {} files", files.len());
@@ -124,12 +169,10 @@ pub(crate) fn run_import(app: &App, id: i64, folder: &str) -> Result<(), String>
         let relative = source.strip_prefix(&dcim).map_err(db_error)?;
         let name = source.file_name().ok_or("Source file has no name")?;
         let extension = source.extension().and_then(|s| s.to_str()).unwrap_or("");
-        let category = if extension.eq_ignore_ascii_case("hif") {
-            "heic"
-        } else if extension.eq_ignore_ascii_case("raf") {
-            "raw"
-        } else {
-            "other"
+        let category = match categorize(source) {
+            Category::Heif => "heic",
+            Category::Raw => "raw",
+            Category::Other => "other",
         };
         let mut target = PathBuf::from(category).join(name);
         if extension.eq_ignore_ascii_case("hif") {

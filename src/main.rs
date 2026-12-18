@@ -92,7 +92,10 @@ async fn authenticate(State(app): State<App>, request: Request, next: Next) -> R
         }
     }
     let path = request.uri().path();
-    let public = matches!(path, "/login" | "/login.js" | "/style.css" | "/api/login");
+    let public = matches!(
+        path,
+        "/login" | "/login.js" | "/style.css" | "/logo.svg" | "/api/login"
+    );
     if !public && !valid_session(&app, request.headers()) {
         if path == "/" {
             return axum::response::Redirect::to("/login").into_response();
@@ -242,6 +245,13 @@ async fn script() -> impl IntoResponse {
     )
 }
 
+async fn logo() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "image/svg+xml")],
+        include_str!("../web/logo.svg"),
+    )
+}
+
 async fn css() -> impl IntoResponse {
     (
         [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
@@ -313,6 +323,8 @@ async fn events(
 #[derive(Deserialize)]
 struct ImportRequest {
     folder: String,
+    #[serde(default)]
+    heif_only: bool,
 }
 
 async fn start(
@@ -339,9 +351,12 @@ async fn start(
         db::insert(&db, &input.folder)
             .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, db_error(e)))?
     };
-    eprintln!("Import {id}: started folder {:?}", input.folder);
+    eprintln!(
+        "Import {id}: started folder {:?} heif_only={}",
+        input.folder, input.heif_only
+    );
     tokio::task::spawn_blocking(move || {
-        let result = run_import(&app, id, &input.folder);
+        let result = run_import(&app, id, &input.folder, input.heif_only);
         let (status, error) = match result {
             Ok(()) => {
                 eprintln!("Import {id}: completed");
@@ -391,6 +406,7 @@ fn router(app: App) -> Router {
         .route("/api/logout", post(logout))
         .route("/app.js", get(script))
         .route("/style.css", get(css))
+        .route("/logo.svg", get(logo))
         .route("/api/jobs", get(history))
         .route("/api/reader", get(reader_status))
         .route("/api/source-preview", get(preview_source))
@@ -501,12 +517,21 @@ mod tests {
         let preview = source_preview(&app.source).unwrap();
         assert_eq!(preview.files, ["100FUJI/photo.HIF"]);
         assert!(!preview.more);
+        assert_eq!(preview.counts.heif, 1);
         for i in 0..5 {
             fs::write(folder.join(format!("{i}.RAF")), b"image").unwrap();
         }
         let preview = source_preview(&app.source).unwrap();
         assert_eq!(preview.files.len(), 5);
         assert!(preview.more);
+        assert_eq!(
+            preview.counts,
+            imports::Counts {
+                heif: 1,
+                raw: 5,
+                other: 0
+            }
+        );
     }
 
     #[cfg(unix)]
@@ -522,12 +547,29 @@ mod tests {
     }
 
     #[test]
+    fn heif_only_imports_just_hif_files() {
+        let (_dir, app, _) = setup();
+        let card = app.source.join("DCIM/100FUJI");
+        fs::write(card.join("DSCF0001.HIF"), b"h").unwrap();
+        fs::write(card.join("DSCF0001.RAF"), b"r").unwrap();
+        fs::write(card.join("movie.MOV"), b"m").unwrap();
+        run_import(&app, 1, "heif", true).unwrap();
+        let out = app.destination.join("heif");
+        assert!(out.join("heic/DSCF0001.heic").exists());
+        assert!(!out.join("raw").exists() && !out.join("other").exists());
+        fs::remove_file(card.join("DSCF0001.HIF")).unwrap();
+        let error = run_import(&app, 1, "none", true).unwrap_err();
+        assert!(error.contains("no HIF"));
+        assert!(!app.destination.join("none").exists());
+    }
+
+    #[test]
     fn duplicate_names_across_camera_folders_fail_before_copying() {
         let (_dir, app, _) = setup();
         fs::create_dir_all(app.source.join("DCIM/101FUJI")).unwrap();
         fs::write(app.source.join("DCIM/100FUJI/DSCF0001.RAF"), b"a").unwrap();
         fs::write(app.source.join("DCIM/101FUJI/DSCF0001.RAF"), b"b").unwrap();
-        let error = run_import(&app, 1, "2026-12-17_Dup").unwrap_err();
+        let error = run_import(&app, 1, "2026-12-17_Dup", false).unwrap_err();
         assert!(error.contains("nothing was copied"));
         assert!(!app.destination.join("2026-12-17_Dup").exists());
     }
@@ -542,7 +584,7 @@ mod tests {
         fs::write(app.source.join("DCIM/100FUJI/DSCF0002.raf"), b"raw2").unwrap();
         fs::write(app.source.join("DCIM/100FUJI/movie.MOV"), b"video").unwrap();
         fs::write(app.source.join("ignored"), b"ignored").unwrap();
-        run_import(&app, id, "2026-12-17_Tolles_Event").unwrap();
+        run_import(&app, id, "2026-12-17_Tolles_Event", false).unwrap();
         assert_eq!(
             fs::read(
                 app.destination
@@ -585,7 +627,7 @@ mod tests {
         );
         assert!(!app.destination.join("ignored").exists());
         fs::write(&source, b"changed").unwrap();
-        assert!(run_import(&app, id, "2026-12-17_Tolles_Event").is_err());
+        assert!(run_import(&app, id, "2026-12-17_Tolles_Event", false).is_err());
         assert_eq!(
             fs::read(
                 app.destination
@@ -635,11 +677,11 @@ mod tests {
         let external = dir.path().join("external");
         fs::create_dir(&external).unwrap();
         symlink(&external, app.source.join("DCIM/link")).unwrap();
-        assert!(run_import(&app, id, "test").is_err());
+        assert!(run_import(&app, id, "test", false).is_err());
         fs::remove_file(app.source.join("DCIM/link")).unwrap();
         fs::write(app.source.join("DCIM/100FUJI/photo.jpg"), b"photo").unwrap();
         symlink(&external, app.destination.join("test")).unwrap();
-        assert!(run_import(&app, id, "test").is_err());
+        assert!(run_import(&app, id, "test", false).is_err());
         assert_eq!(fs::read_dir(external).unwrap().count(), 0);
     }
 
