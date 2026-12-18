@@ -23,3 +23,6 @@ walkdir = "2"
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"

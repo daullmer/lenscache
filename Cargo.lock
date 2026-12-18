@@ -242,6 +242,7 @@ dependencies = [
  "base64",
  "getrandom",
  "http",
+ "libc",
  "rusqlite",
  "sea-query",
  "sea-query-rusqlite",

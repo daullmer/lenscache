@@ -1,0 +1,39 @@
+# Automatic read-only card mounting. This needs more privilege than docker-compose.yml:
+# a mount helper with CAP_SYS_ADMIN, the host /dev, and AppArmor disabled for the container.
+# The web service drops all capabilities and the helper only mounts the partition found at
+# IMPORTER_READER_SYSFS. Read the README before using it.
+services:
+  importer:
+    image: ghcr.io/daullmer/fuji-sd-nas-importer:latest
+    user: "0:0"
+    entrypoint: ["/usr/local/bin/automount-entrypoint.sh"]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:18764:8080"
+    environment:
+      IMPORTER_PASSWORD: "${IMPORTER_PASSWORD:?Set a strong importer password}"
+      IMPORTER_INSECURE_COOKIES: "${IMPORTER_INSECURE_COOKIES:-0}"
+      IMPORTER_READER_SYSFS: "${IMPORTER_READER_SYSFS:?Set the reader USB sysfs path}"
+      IMPORTER_AUTOMOUNT: "1"
+      IMPORTER_UID: "${IMPORTER_UID:-10001}"
+      IMPORTER_GID: "${IMPORTER_GID:-10001}"
+    volumes:
+      - type: bind
+        source: "${IMPORTER_PICTURES_PATH:?Set the pictures path}"
+        target: /photos
+      - type: bind
+        source: "${IMPORTER_DATA_PATH:?Set the app data path}"
+        target: /data
+      - type: bind
+        source: /dev
+        target: /host-dev
+        read_only: true
+    tmpfs:
+      - "/run/importer:uid=${IMPORTER_UID:-10001},gid=${IMPORTER_GID:-10001},mode=0750"
+    device_cgroup_rules:
+      - "b 8:* r"
+    cap_drop: [ALL]
+    cap_add: [SYS_ADMIN, SETUID, SETGID, SETPCAP]
+    security_opt:
+      - no-new-privileges:true
+      - apparmor=unconfined

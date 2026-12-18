@@ -6,10 +6,11 @@ files.
 
 > **Current limitation**
 >
-> The app cannot mount a card yet. It requires an already mounted card and a
-> manual start. Reader detection is informational only. Container-managed
-> mounting has not been implemented or tested on the NAS. Automatic imports
-> and deletion are not available.
+> Imports always start manually; automatic imports and deletion are not
+> available. Automatic read-only card mounting and unmounting after a verified
+> import (`docker-compose.automount.yml`) are implemented and unit-tested, but
+> **not yet validated end to end on the NAS**. The default
+> `docker-compose.yml` still requires an already mounted card.
 
 ## What an import looks like
 
@@ -160,15 +161,53 @@ card UUID, or names such as `sde1`. Port paths can change after hardware or
 firmware changes. Ambiguous partitions and mismatched devices are reported
 instead of being selected.
 
-**Detection does not mount a card or select the import source.** The app still
-requires the separate, already mounted card path described above. Detection is
-untested on the NAS and must not be used as proof of card identity. Enabling
-automatic mounting will require a separately reviewed device-access design:
-granting access to all block devices with major 8 would also expose the NAS's
-SATA disks. A fixed device-number rule alone is not tied to the reader port and
-could grant access to a different device if its number is reused. Mounting in
-the container also requires addressing mount privileges and the security
-profiles; neither device access nor mount privileges have been enabled.
+## Automatic mounting (experimental)
+
+`docker-compose.automount.yml` runs one container with two processes started
+by `docker/automount-entrypoint.sh`:
+
+- a **mount helper** (`importer mount-helper`) running as the importer UID/GID
+  with only `CAP_SYS_ADMIN`. Every two seconds it finds the single partition on
+  `IMPORTER_READER_SYSFS`, checks that `/host-dev/<name>` is exactly that
+  block device, and mounts it at `/card` read-only (`nosuid,nodev,noexec`, exFAT
+  or FAT). It re-checks the kernel disk sequence number (`diskseq`) after
+  mounting, so a swapped card or a reused `sde1` name is detected and unmounted.
+- the **web service** with no capabilities. It cannot mount anything; it only
+  asks the helper to unmount, and only after an import completed and was
+  recorded. The request names the card's `diskseq`, which the helper must still
+  match.
+
+Behaviour: an ambiguous card (several partitions) or a failed mount is never
+retried until the card is removed; removal lazily unmounts the stale mount; and
+after a successful import the card is unmounted and not mounted again until it
+is removed and reinserted. A failed import leaves the card mounted so you can
+retry. Imports and the preview are refused unless the helper reports a mounted
+card. Status is shared through `/run/importer/state.json`; a state older than ten
+seconds is treated as an error.
+
+Requirements and risks:
+
+1. Keep the host udev rule so only the reader port's partitions are accessible
+   to the importer GID:
+   `SUBSYSTEM=="block", ENV{DEVTYPE}=="partition", KERNELS=="2-3", ATTRS{idVendor}=="05e3", ATTRS{idProduct}=="0749", GROUP="10001", MODE="0640", SYMLINK+="fuji-sd-card"`.
+   `GROUP` must match `IMPORTER_GID`.
+2. The container sees the host `/dev` read-only and has a device-cgroup rule for
+   all major-8 devices, which includes the NAS SATA disks. Only host file
+   permissions keep the importer from opening them. A process with
+   `CAP_SYS_ADMIN` is a weak boundary; this is not a hardened design.
+3. AppArmor is disabled for the container (`apparmor=unconfined`), as the earlier
+   NAS test required. A tailored profile would be better.
+4. The container starts as root only to drop privileges.
+
+Start it with
+`docker compose --env-file .env -f docker-compose.automount.yml up -d`. Set
+`IMPORTER_READER_SYSFS`; `IMPORTER_CARD_PATH` is not used. Check
+`docker logs` for `Mount helper:` lines. Remove the card, insert it again and
+watch the UI to validate hot-plug. Nothing here deletes or formats a card, and
+verification is not a substitute for a separate backup.
+
+Without this mode, detection does not mount a card or select the import source,
+and must not be used as proof of card identity.
 
 CI tests the Rust code, builds the image and smoke-tests its login before
 publishing from `main`. Pull requests build and test without publishing.

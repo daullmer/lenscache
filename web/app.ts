@@ -44,12 +44,39 @@ for (const field of [importDate, importName, folder]) {
 }
 updateNaming();
 
+let cardReady = true;
+let importRunning = false;
+
+function updateButton() {
+  button.disabled = importRunning || !cardReady;
+}
+
+const mountLabels = {
+  no_card: "No card inserted.",
+  ambiguous: "The card has several partitions and was not mounted.",
+  mounted: "Card mounted read-only and ready to import.",
+  releasing: "Import finished. Unmounting the card…",
+  released: "Import finished and the card is unmounted. You can remove it safely.",
+  failed: "The card could not be mounted.",
+  error: "The card status is unavailable.",
+};
+
 async function updateReader() {
   try {
     const response = await fetch("/api/reader");
     if (response.status === 401) return window.location.assign("/login");
     if (!response.ok) throw new Error(await response.text());
-    const status = await response.json();
+    const { reader: status, mount } = await response.json();
+    if (mount) {
+      cardReady = mount.phase === "mounted";
+      updateButton();
+      const label = mountLabels[mount.phase] || "Unknown card status.";
+      const detail = mount.message && !["mounted", "no_card"].includes(mount.phase) ? ` ${mount.message}` : "";
+      readerStatus.textContent = `${label}${mount.phase === "released" ? "" : detail}`;
+      return;
+    }
+    cardReady = true;
+    updateButton();
     const labels = {
       not_configured: "Reader detection is not configured; card presence is unknown.",
       reader_absent: "Reader not visible; no card can be detected.",
@@ -64,6 +91,13 @@ async function updateReader() {
 }
 
 async function updateSourcePreview() {
+  if (!cardReady) {
+    sourcePreview.replaceChildren();
+    const item = document.createElement("li");
+    item.textContent = "No card is ready.";
+    sourcePreview.appendChild(item);
+    return;
+  }
   try {
     const response = await fetch("/api/source-preview");
     if (response.status === 401) return window.location.assign("/login");
@@ -86,14 +120,16 @@ async function updateSourcePreview() {
 }
 
 async function refreshCard() {
-  await Promise.all([updateReader(), updateSourcePreview()]);
+  await updateReader();
+  await updateSourcePreview();
   setTimeout(refreshCard, 5000);
 }
 refreshCard();
 
 function render(jobs) {
   history.replaceChildren();
-  button.disabled = jobs.some((job) => job.status === "running");
+  importRunning = jobs.some((job) => job.status === "running");
+  updateButton();
   if (!jobs.length) {
     latest.textContent = "No imports yet.";
     const li = document.createElement("li");
@@ -137,7 +173,7 @@ form.addEventListener("submit", async (event) => {
     message.textContent = "Import started.";
   } catch (error) {
     message.textContent = `Could not start import: ${error.message}`;
-    button.disabled = false;
+    updateButton();
   }
 });
 

@@ -1,3 +1,5 @@
+#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
+
 use axum::{
     extract::{Request, State},
     http::{header, HeaderValue, StatusCode},
@@ -23,8 +25,10 @@ use std::{
 use subtle::ConstantTimeEq;
 use tokio_stream::{wrappers::IntervalStream, StreamExt};
 
+mod automount;
 mod db;
 mod imports;
+mod mounter;
 mod reader;
 
 #[derive(Clone)]
@@ -37,6 +41,7 @@ struct App {
     login_attempts: Arc<Mutex<LoginAttempts>>,
     secure_cookie: bool,
     reader_path: Option<PathBuf>,
+    automount: Option<PathBuf>,
 }
 
 #[derive(Default)]
@@ -254,17 +259,26 @@ async fn history(State(app): State<App>) -> Result<Json<Vec<Job>>, (StatusCode, 
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
 }
 
-async fn reader_status(
-    State(app): State<App>,
-) -> Result<Json<reader::ReaderStatus>, (StatusCode, String)> {
-    reader::status(app.reader_path.as_deref())
-        .map(Json)
-        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error))
+#[derive(Serialize)]
+struct CardView {
+    reader: reader::ReaderStatus,
+    mount: Option<automount::CardState>,
+}
+
+async fn reader_status(State(app): State<App>) -> Result<Json<CardView>, (StatusCode, String)> {
+    let reader = reader::status(app.reader_path.as_deref())
+        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error))?;
+    let mount = app.automount.as_deref().map(automount::read_state);
+    Ok(Json(CardView { reader, mount }))
 }
 
 async fn preview_source(
     State(app): State<App>,
 ) -> Result<Json<SourcePreview>, (StatusCode, String)> {
+    if let Some(dir) = &app.automount {
+        automount::require_mounted(dir)
+            .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, error))?;
+    }
     tokio::task::spawn_blocking(move || source_preview(&app.source))
         .await
         .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
@@ -306,6 +320,12 @@ async fn start(
     Json(input): Json<ImportRequest>,
 ) -> Result<StatusCode, (StatusCode, String)> {
     validate_folder(&input.folder).map_err(|error| (StatusCode::BAD_REQUEST, error))?;
+    let card_seq = match &app.automount {
+        Some(dir) => {
+            Some(automount::require_mounted(dir).map_err(|error| (StatusCode::CONFLICT, error))?)
+        }
+        None => None,
+    };
     let id = {
         let db = app
             .db
@@ -332,14 +352,28 @@ async fn start(
                 ("failed", error)
             }
         };
-        match app.db.lock() {
-            Ok(db) => {
-                if let Err(error) = db::finish(&db, id, status, &error) {
+        let recorded = match app.db.lock() {
+            Ok(db) => match db::finish(&db, id, status, &error) {
+                Ok(()) => true,
+                Err(error) => {
                     eprintln!("Import {id}: failed to record job result: {error}");
+                    false
                 }
+            },
+            Err(error) => {
+                eprintln!("Failed to lock job database: {error}");
+                false
             }
-            Err(error) => eprintln!("Failed to lock job database: {error}"),
         };
+        // Unmount only after a fully verified import whose result is recorded.
+        if let (Some(dir), Some(seq), "completed", true) =
+            (&app.automount, card_seq, status, recorded)
+        {
+            match automount::request_release(dir, seq) {
+                Ok(()) => eprintln!("Import {id}: requested card unmount"),
+                Err(error) => eprintln!("Import {id}: cannot request card unmount: {error}"),
+            }
+        }
     });
     Ok(StatusCode::ACCEPTED)
 }
@@ -383,6 +417,9 @@ fn log_identity() {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if std::env::args().nth(1).as_deref() == Some("mount-helper") {
+        return mounter::run().map_err(Into::into);
+    }
     let password = std::env::var("IMPORTER_PASSWORD")?;
     if password.chars().count() < 16 {
         return Err("IMPORTER_PASSWORD must contain at least 16 characters".into());
@@ -412,6 +449,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         reader_path: std::env::var_os("IMPORTER_READER_SYSFS")
             .filter(|value| !value.is_empty())
             .map(PathBuf::from),
+        automount: (std::env::var("IMPORTER_AUTOMOUNT").as_deref() == Ok("1")).then(|| {
+            PathBuf::from(
+                std::env::var("IMPORTER_STATE_DIR").unwrap_or_else(|_| "/run/importer".into()),
+            )
+        }),
     };
     match reader::status(app.reader_path.as_deref()) {
         Ok(status) => eprintln!("Reader status: {status:?}"),
@@ -445,6 +487,7 @@ mod tests {
             login_attempts: Arc::new(Mutex::new(LoginAttempts::default())),
             secure_cookie: false,
             reader_path: None,
+            automount: None,
         };
         (dir, app, id)
     }
