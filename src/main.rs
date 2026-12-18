@@ -7,23 +7,24 @@ use axum::{
     Json, Router,
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-use fuji_sd_nas_importer::copy_verified;
+use imports::{run_import, source_preview, validate_folder, SourcePreview};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+#[cfg(any(test, target_os = "linux"))]
+use std::fs;
 use std::{
     collections::HashMap,
     convert::Infallible,
-    fs,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 use subtle::ConstantTimeEq;
 use tokio_stream::{wrappers::IntervalStream, StreamExt};
-use walkdir::WalkDir;
 
 mod db;
+mod imports;
 mod reader;
 
 #[derive(Clone)]
@@ -261,49 +262,6 @@ async fn reader_status(
         .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error))
 }
 
-#[derive(Serialize)]
-struct SourcePreview {
-    files: Vec<String>,
-    more: bool,
-}
-
-fn source_preview(source: &Path) -> Result<SourcePreview, String> {
-    let root = fs::canonicalize(source).map_err(|e| format!("Source unavailable: {e}"))?;
-    let dcim = root.join("DCIM");
-    let metadata = fs::symlink_metadata(&dcim)
-        .map_err(|e| format!("Cannot access the source DCIM folder: {e}"))?;
-    if !metadata.is_dir() || metadata.file_type().is_symlink() {
-        return Err("Source has no regular DCIM directory".into());
-    }
-
-    let mut files = Vec::new();
-    for entry in WalkDir::new(&dcim).follow_links(false) {
-        let entry = entry.map_err(db_error)?;
-        if entry.file_type().is_symlink() {
-            return Err(format!("Symlink rejected: {}", entry.path().display()));
-        }
-        if entry.file_type().is_file() {
-            if files.len() == 5 {
-                return Ok(SourcePreview { files, more: true });
-            }
-            files.push(
-                entry
-                    .path()
-                    .strip_prefix(&dcim)
-                    .map_err(db_error)?
-                    .to_string_lossy()
-                    .into_owned(),
-            );
-        } else if !entry.file_type().is_dir() {
-            return Err(format!(
-                "Unsupported source entry: {}",
-                entry.path().display()
-            ));
-        }
-    }
-    Ok(SourcePreview { files, more: false })
-}
-
 async fn preview_source(
     State(app): State<App>,
 ) -> Result<Json<SourcePreview>, (StatusCode, String)> {
@@ -341,23 +299,6 @@ async fn events(
 #[derive(Deserialize)]
 struct ImportRequest {
     folder: String,
-}
-
-fn validate_folder(folder: &str) -> Result<(), String> {
-    if folder.is_empty()
-        || folder.len() > 120
-        || folder.trim() != folder
-        || folder.starts_with('.')
-        || folder.ends_with('.')
-        || !folder
-            .chars()
-            .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | ' '))
-    {
-        return Err(
-            "Use a folder name with letters, numbers, spaces, dots, underscores or hyphens".into(),
-        );
-    }
-    Ok(())
 }
 
 async fn start(
@@ -401,111 +342,6 @@ async fn start(
         };
     });
     Ok(StatusCode::ACCEPTED)
-}
-
-fn update(
-    db: &Mutex<Connection>,
-    id: i64,
-    total: usize,
-    completed: usize,
-    current: &str,
-) -> Result<(), String> {
-    let db = db.lock().map_err(db_error)?;
-    db::progress(&db, id, total, completed, current).map_err(db_error)
-}
-
-fn run_import(app: &App, id: i64, folder: &str) -> Result<(), String> {
-    validate_folder(folder)?;
-    eprintln!("Import {id}: scanning source");
-    let root = fs::canonicalize(&app.source).map_err(|e| format!("Source unavailable: {e}"))?;
-    let destination =
-        fs::canonicalize(&app.destination).map_err(|e| format!("Destination unavailable: {e}"))?;
-    if root.starts_with(&destination) || destination.starts_with(&root) {
-        return Err("Source and destination must not overlap".into());
-    }
-    let dcim = root.join("DCIM");
-    if !dcim.is_dir()
-        || fs::symlink_metadata(&dcim)
-            .map_err(db_error)?
-            .file_type()
-            .is_symlink()
-    {
-        return Err("Card has no regular DCIM directory".into());
-    }
-    let mut files = Vec::new();
-    for entry in WalkDir::new(&dcim).follow_links(false) {
-        let entry = entry.map_err(db_error)?;
-        if entry.file_type().is_symlink() {
-            return Err(format!("Symlink rejected: {}", entry.path().display()));
-        }
-        if entry.file_type().is_file() {
-            files.push(entry.path().to_path_buf());
-        } else if !entry.file_type().is_dir() {
-            return Err(format!(
-                "Unsupported source entry: {}",
-                entry.path().display()
-            ));
-        }
-    }
-    if files.is_empty() {
-        return Err("DCIM contains no files".into());
-    }
-    files.sort();
-    eprintln!("Import {id}: found {} files", files.len());
-    let output = destination.join(folder);
-    fs::create_dir(&output)
-        .map_err(|error| format!("Cannot create import folder {folder}: {error}"))?;
-    for (index, source) in files.iter().enumerate() {
-        let relative = source.strip_prefix(&dcim).map_err(db_error)?;
-        let extension = source.extension().and_then(|s| s.to_str()).unwrap_or("");
-        let category = if extension.eq_ignore_ascii_case("hif") {
-            "heic"
-        } else if extension.eq_ignore_ascii_case("raf") {
-            "raw"
-        } else {
-            "other"
-        };
-        let mut target = output.join(category).join(relative);
-        if extension.eq_ignore_ascii_case("hif") {
-            target.set_extension("heic");
-        }
-        let parent = target.parent().ok_or("Destination has no parent")?;
-        prepare_destination(&destination, parent)?;
-        update(&app.db, id, files.len(), index, &relative.to_string_lossy())?;
-        eprintln!(
-            "Import {id}: copying file {}/{} {:?}",
-            index + 1,
-            files.len(),
-            relative
-        );
-        copy_verified(source, &target).map_err(|e| format!("{}: {e}", relative.display()))?;
-        eprintln!("Import {id}: verified file {}/{}", index + 1, files.len());
-        update(
-            &app.db,
-            id,
-            files.len(),
-            index + 1,
-            &relative.to_string_lossy(),
-        )?;
-    }
-    Ok(())
-}
-
-fn prepare_destination(root: &Path, parent: &Path) -> Result<(), String> {
-    let relative = parent.strip_prefix(root).map_err(db_error)?;
-    let mut path = root.to_path_buf();
-    for component in relative.components() {
-        path.push(component);
-        match fs::symlink_metadata(&path) {
-            Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
-            Ok(_) => return Err(format!("Unsafe destination directory: {}", path.display())),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                fs::create_dir(&path).map_err(db_error)?;
-            }
-            Err(error) => return Err(db_error(error)),
-        }
-    }
-    Ok(())
 }
 
 fn initialize(path: &Path) -> Result<Connection, String> {
