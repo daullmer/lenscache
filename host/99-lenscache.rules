@@ -1,0 +1,3 @@
+# Lets the Lenscache container's group read the SD-card reader's partition, and nothing else.
+# Adjust KERNELS (USB port), the vendor/product IDs and GROUP (must equal IMPORTER_GID).
+SUBSYSTEM=="block", ENV{DEVTYPE}=="partition", KERNELS=="2-3", ATTRS{idVendor}=="05e3", ATTRS{idProduct}=="0749", GROUP="10001", MODE="0640"
