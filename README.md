@@ -25,7 +25,10 @@ Pictures/
 ```
 
 The app scans all regular files under `DCIM` and preserves their camera
-subfolders. HIF files are **renamed**, not converted; their bytes are unchanged,
+subfolders. The UI previews up to five files from the configured source. Reader
+detection and the configured source are independent: the preview does not
+prove that the detected card is mounted at the source path.
+HIF files are **renamed**, not converted; their bytes are unchanged,
 so changing the extension does not guarantee compatibility. Other files,
 including video, go into `other/`. Spaces in the date-and-name mode become
 underscores. An existing import folder is never reused.

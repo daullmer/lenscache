@@ -15,6 +15,7 @@ const progress = document.getElementById("progress");
 const history = document.getElementById("history");
 const connection = document.getElementById("connection");
 const readerStatus = document.getElementById("reader-status");
+const sourcePreview = document.getElementById("source-preview");
 const date = new Date();
 importDate.value = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 
@@ -50,19 +51,45 @@ async function updateReader() {
     if (!response.ok) throw new Error(await response.text());
     const status = await response.json();
     const labels = {
-      not_configured: "Reader detection is not configured. The card must already be mounted.",
-      reader_absent: "The configured reader is not currently visible.",
-      no_partition: "Reader detected; no card partition found.",
-      partition_detected: "Card partition detected. Automatic mounting is not available yet.",
-      ambiguous: "Multiple partitions detected. Automatic mounting is not available.",
+      not_configured: "Reader detection is not configured; card presence is unknown.",
+      reader_absent: "Reader not visible; no card can be detected.",
+      no_partition: "Reader visible, but no card partition detected.",
+      partition_detected: "Card partition detected, but not automatically mounted.",
+      ambiguous: "Multiple card partitions detected; none has been selected.",
     };
     readerStatus.textContent = labels[status] || "Unknown reader status.";
   } catch (error) {
     readerStatus.textContent = `Reader status unavailable: ${error.message}`;
   }
 }
-updateReader();
-setInterval(updateReader, 5000);
+
+async function updateSourcePreview() {
+  try {
+    const response = await fetch("/api/source-preview");
+    if (response.status === 401) return window.location.assign("/login");
+    if (!response.ok) throw new Error(await response.text());
+    const result = await response.json();
+    sourcePreview.replaceChildren();
+    const entries = result.files.length ? result.files : ["No files found in DCIM."];
+    if (result.more) entries.push("More files available…");
+    for (const entry of entries) {
+      const item = document.createElement("li");
+      item.textContent = entry;
+      sourcePreview.appendChild(item);
+    }
+  } catch (error) {
+    sourcePreview.replaceChildren();
+    const item = document.createElement("li");
+    item.textContent = `Source unavailable: ${error.message}`;
+    sourcePreview.appendChild(item);
+  }
+}
+
+async function refreshCard() {
+  await Promise.all([updateReader(), updateSourcePreview()]);
+  setTimeout(refreshCard, 5000);
+}
+refreshCard();
 
 function render(jobs) {
   history.replaceChildren();

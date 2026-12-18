@@ -261,6 +261,59 @@ async fn reader_status(
         .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error))
 }
 
+#[derive(Serialize)]
+struct SourcePreview {
+    files: Vec<String>,
+    more: bool,
+}
+
+fn source_preview(source: &Path) -> Result<SourcePreview, String> {
+    let root = fs::canonicalize(source).map_err(|e| format!("Source unavailable: {e}"))?;
+    let dcim = root.join("DCIM");
+    let metadata = fs::symlink_metadata(&dcim)
+        .map_err(|e| format!("Cannot access the source DCIM folder: {e}"))?;
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        return Err("Source has no regular DCIM directory".into());
+    }
+
+    let mut files = Vec::new();
+    for entry in WalkDir::new(&dcim).follow_links(false) {
+        let entry = entry.map_err(db_error)?;
+        if entry.file_type().is_symlink() {
+            return Err(format!("Symlink rejected: {}", entry.path().display()));
+        }
+        if entry.file_type().is_file() {
+            if files.len() == 5 {
+                return Ok(SourcePreview { files, more: true });
+            }
+            files.push(
+                entry
+                    .path()
+                    .strip_prefix(&dcim)
+                    .map_err(db_error)?
+                    .to_string_lossy()
+                    .into_owned(),
+            );
+        } else if !entry.file_type().is_dir() {
+            return Err(format!(
+                "Unsupported source entry: {}",
+                entry.path().display()
+            ));
+        }
+    }
+    Ok(SourcePreview { files, more: false })
+}
+
+async fn preview_source(
+    State(app): State<App>,
+) -> Result<Json<SourcePreview>, (StatusCode, String)> {
+    tokio::task::spawn_blocking(move || source_preview(&app.source))
+        .await
+        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
+        .map(Json)
+        .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, error))
+}
+
 async fn events(
     State(app): State<App>,
     headers: http::HeaderMap,
@@ -470,6 +523,7 @@ fn router(app: App) -> Router {
         .route("/style.css", get(css))
         .route("/api/jobs", get(history))
         .route("/api/reader", get(reader_status))
+        .route("/api/source-preview", get(preview_source))
         .route("/api/events", get(events))
         .route("/api/import", post(start))
         .layer(middleware::from_fn_with_state(app.clone(), authenticate))
@@ -557,6 +611,35 @@ mod tests {
             reader_path: None,
         };
         (dir, app, id)
+    }
+
+    #[test]
+    fn preview_shows_at_most_five_files_from_dcim() {
+        let (_dir, app, _) = setup();
+        let folder = app.source.join("DCIM/100FUJI");
+        fs::write(folder.join("photo.HIF"), b"image").unwrap();
+        fs::write(app.source.join("outside.jpg"), b"ignored").unwrap();
+        let preview = source_preview(&app.source).unwrap();
+        assert_eq!(preview.files, ["100FUJI/photo.HIF"]);
+        assert!(!preview.more);
+        for i in 0..5 {
+            fs::write(folder.join(format!("{i}.RAF")), b"image").unwrap();
+        }
+        let preview = source_preview(&app.source).unwrap();
+        assert_eq!(preview.files.len(), 5);
+        assert!(preview.more);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn preview_rejects_linked_dcim_and_missing_source() {
+        use std::os::unix::fs::symlink;
+        let (dir, app, _) = setup();
+        fs::remove_dir(app.source.join("DCIM/100FUJI")).unwrap();
+        fs::remove_dir(app.source.join("DCIM")).unwrap();
+        symlink(dir.path(), app.source.join("DCIM")).unwrap();
+        assert!(source_preview(&app.source).is_err());
+        assert!(source_preview(&dir.path().join("missing")).is_err());
     }
 
     #[test]
@@ -686,6 +769,14 @@ mod tests {
             service.clone().oneshot(missing).await.unwrap().status(),
             StatusCode::UNAUTHORIZED
         );
+        let missing = Request::builder()
+            .uri("/api/source-preview")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(
+            service.clone().oneshot(missing).await.unwrap().status(),
+            StatusCode::UNAUTHORIZED
+        );
         let cross_site = Request::builder()
             .method("POST")
             .uri("/api/import")
@@ -724,6 +815,15 @@ mod tests {
             .unwrap();
         assert_eq!(
             service.clone().oneshot(valid).await.unwrap().status(),
+            StatusCode::OK
+        );
+        let preview = Request::builder()
+            .uri("/api/source-preview")
+            .header("cookie", cookie)
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(
+            service.clone().oneshot(preview).await.unwrap().status(),
             StatusCode::OK
         );
         let logout = Request::builder()

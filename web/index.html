@@ -12,7 +12,13 @@
     <header class="topbar"><a class="brand" href="/">CARD IMPORTER</a><button id="logout" class="text-button" type="button">Sign out</button></header>
     <div class="page-heading"><div><p class="eyebrow">YOUR PHOTO LIBRARY</p><h1>Import a card</h1></div><span id="connection" class="connection">Connecting</span></div>
     <p class="intro">Copy your camera files into a new folder. Your card is never changed.</p>
-    <p id="reader-status" class="help" role="status">Checking reader status…</p>
+    <section class="card-status" aria-labelledby="card-heading">
+      <h2 id="card-heading">Card reader</h2>
+      <p id="reader-status" class="help" role="status">Checking reader status…</p>
+      <h3>Import source preview</h3>
+      <p class="help">Showing files from the configured source, not necessarily the detected card. The card must already be mounted.</p>
+      <ul id="source-preview" class="source-preview" aria-live="polite"><li>Checking source…</li></ul>
+    </section>
     <section class="section">
       <div class="section-heading"><span class="section-number">01</span><h2>Destination</h2></div>
       <form id="import-form">
