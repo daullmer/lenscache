@@ -35,7 +35,7 @@
 > available. Automatic read-only mounting and unmounting
 > (`docker-compose.automount.yml`) completed one real import on the reported
 > DXP4800 Plus / TrueNAS SCALE 25.10.8 system; repeated hot-plug is still being
-> validated. It needs more privilege than the default setup, so read [Automatic mounting](#automatic-mounting-experimental) first. The default
+> validated. It needs more privilege than the default setup, so read [Automatic mounting](#option-a-automatic-mounting-experimental-recommended) first. The default
 > `docker-compose.yml` expects an already mounted card.
 
 ## What an import looks like
@@ -71,21 +71,108 @@ the source before publication. Keep the card and destination attached and
 unchanged during an import. Verification is not a substitute for a separate
 backup.
 
-## Run with Docker Compose
+## Getting started
 
-> The project was renamed Lenscache; the repository, image and container names
-> keep the `fuji-sd-nas-importer` name.
-
-The private image is published at
-`ghcr.io/daullmer/fuji-sd-nas-importer:latest` for `linux/amd64`. Authenticate
-Docker to GHCR with an account allowed to pull the package, then configure
-the app:
+The private image is published at `ghcr.io/daullmer/lenscache:latest` for
+`linux/amd64`. Authenticate Docker to GHCR with an account allowed to pull the
+package, then create the configuration:
 
 ```bash
 umask 077
 cp .env.example .env
 chmod 600 .env
 nano .env
+```
+
+Fill in the required values in `.env`; do not overwrite an existing `.env`
+when copying the template. Run the commands below in the directory containing
+`.env` and the Compose file. The explicit
+`--env-file` supplies values for Compose interpolation, including the host
+volume paths. Single-quote the
+password to prevent `$` from being interpreted; escape a single quote in the
+password as `\'`. The file contains a password, so keep it private and do not
+commit or share it. The GHCR token is separate and does not go in this file.
+Already exported shell variables take precedence over values in `.env`, so
+the commands below unset any left over from an earlier setup. Avoid sharing
+the output of `docker compose config` without `-q`: it contains the password.
+
+| Variable | Purpose |
+| --- | --- |
+| `IMPORTER_PASSWORD` | Unique login password, at least 16 characters |
+| `IMPORTER_CARD_PATH` | Option B only: host path of an **already mounted** card |
+| `IMPORTER_PICTURES_PATH` | Host pictures directory |
+| `IMPORTER_DATA_PATH` | Persistent directory for SQLite job history |
+| `IMPORTER_UID`, `IMPORTER_GID` | Numeric NAS identity for the container, default `10001:10001` |
+| `IMPORTER_READER_SYSFS` | Linux sysfs path of the reader's USB port; required for Option A, detection only for Option B |
+| `IMPORTER_INSECURE_COOKIES` | Set to `1` only for local HTTP testing; otherwise keep `0` |
+
+Choose how the card reaches the container:
+
+### Option A: Automatic mounting (experimental, recommended)
+
+`docker-compose.automount.yml` mounts the card for you and unmounts it after a
+successful import. It runs one container with two processes started
+by `docker/automount-entrypoint.sh`:
+
+- a **mount helper** (`importer mount-helper`) running as the importer UID/GID
+  with only `CAP_SYS_ADMIN`. Every two seconds it finds the single partition on
+  `IMPORTER_READER_SYSFS`, checks that `/host-dev/<name>` is exactly that
+  block device, and mounts it at `/card` read-only (`nosuid,nodev,noexec`, exFAT
+  or FAT). It re-checks the kernel disk sequence number (`diskseq`) after
+  mounting, so a swapped card or a reused `sde1` name is detected and unmounted.
+- the **web service** with no capabilities. It cannot mount anything; it only
+  asks the helper to unmount, and only after an import completed and was
+  recorded. The request names the card's `diskseq`, which the helper must still
+  match.
+
+Behaviour: an ambiguous card (several partitions) or a failed mount is never
+retried until the card is removed; removal lazily unmounts the stale mount; and
+after a successful import the card is unmounted and not mounted again until it
+is removed and reinserted. A failed import leaves the card mounted so you can
+retry. Imports and the preview are refused unless the helper reports a mounted
+card. Status is shared through `/run/importer/state.json`; a state older than ten
+seconds is treated as an error.
+
+Requirements and risks:
+
+1. Keep the host udev rule so only the reader port's partitions are accessible
+   to the importer GID:
+   `SUBSYSTEM=="block", ENV{DEVTYPE}=="partition", KERNELS=="2-3", ATTRS{idVendor}=="05e3", ATTRS{idProduct}=="0749", GROUP="10001", MODE="0640", SYMLINK+="fuji-sd-card"`.
+   `GROUP` must match `IMPORTER_GID`.
+2. The container sees the host `/dev` read-only and has a device-cgroup rule for
+   all major-8 devices, which includes the NAS SATA disks. Only host file
+   permissions keep the importer from opening them. A process with
+   `CAP_SYS_ADMIN` is a weak boundary; this is not a hardened design.
+3. AppArmor is disabled for the container (`apparmor=unconfined`), as the earlier
+   NAS test required. A tailored profile would be better.
+4. The container starts as root only to drop privileges.
+
+Start it with
+`docker compose --env-file .env -f docker-compose.automount.yml pull` and then
+`... up -d`. Set `IMPORTER_READER_SYSFS`; `IMPORTER_CARD_PATH` is not used. Check
+`docker logs` for `Mount helper:` lines. Remove the card, insert it again and
+watch the UI to validate hot-plug. Nothing here deletes or formats a card, and
+verification is not a substitute for a separate backup.
+
+```bash
+unset IMPORTER_PASSWORD IMPORTER_CARD_PATH IMPORTER_PICTURES_PATH \
+  IMPORTER_DATA_PATH IMPORTER_READER_SYSFS IMPORTER_INSECURE_COOKIES \
+  IMPORTER_UID IMPORTER_GID
+docker compose --env-file .env -f docker-compose.automount.yml config -q
+docker compose --env-file .env -f docker-compose.automount.yml pull
+docker compose --env-file .env -f docker-compose.automount.yml up -d
+```
+
+### Option B: Without automatic mounting
+
+`docker-compose.yml` binds host port 18764 to loopback, drops all container
+capabilities and needs no device access. Mount the card on the host yourself and
+set `IMPORTER_CARD_PATH` to it. A bind mount does not pick up a card mounted
+later: mount it before starting the app and restart the app when changing cards.
+Reader detection (`IMPORTER_READER_SYSFS`) is informational only; it does not
+select the import source and must not be used as proof of card identity.
+
+```bash
 unset IMPORTER_PASSWORD IMPORTER_CARD_PATH IMPORTER_PICTURES_PATH \
   IMPORTER_DATA_PATH IMPORTER_READER_SYSFS IMPORTER_INSECURE_COOKIES \
   IMPORTER_UID IMPORTER_GID
@@ -94,30 +181,9 @@ docker compose --env-file .env -f docker-compose.yml pull
 docker compose --env-file .env -f docker-compose.yml up -d
 ```
 
-Fill in the required values in `.env`; do not overwrite an existing `.env`
-when copying the template. Run these commands in the directory containing
-both `.env` and the repository's `docker-compose.yml`. The explicit
-`--env-file` supplies values for Compose interpolation, including the host
-volume paths. Single-quote the
-password to prevent `$` from being interpreted; escape a single quote in the
-password as `\'`. The file contains a password, so keep it private and do not
-commit or share it. The GHCR token is separate and does not go in this file.
-Already exported shell variables take precedence over values in `.env`, so
-the commands above unset any left over from an earlier setup. Avoid sharing
-the output of `docker compose config` without `-q`: it contains the password.
+### Permissions, HTTPS and logs (both options)
 
-| Variable | Purpose |
-| --- | --- |
-| `IMPORTER_PASSWORD` | Unique login password, at least 16 characters |
-| `IMPORTER_CARD_PATH` | Host path of an **already mounted** card |
-| `IMPORTER_PICTURES_PATH` | Host pictures directory |
-| `IMPORTER_DATA_PATH` | Persistent directory for SQLite job history |
-| `IMPORTER_UID`, `IMPORTER_GID` | Numeric NAS identity for the container, default `10001:10001` |
-| `IMPORTER_READER_SYSFS` | Optional Linux sysfs path of the reader's USB port, for detection only |
-| `IMPORTER_INSECURE_COOKIES` | Set to `1` only for local HTTP testing; otherwise keep `0` |
-
-`docker-compose.yml` binds host port 18764 to loopback and drops container
-capabilities. The configured UID/GID needs read access to the card and write
+The configured UID/GID needs read access to the card and write
 access to the pictures and database directories. Set `IMPORTER_UID` and
 `IMPORTER_GID` to the numeric identity that should create files, for example
 using `id -u USERNAME` and `id -g USERNAME` on the NAS. Changing this identity
@@ -131,9 +197,7 @@ NFSv4 ACL inheritance and SMB access depend on the dataset configuration and
 must be checked on the NAS. Inherited access may also apply to hidden temporary
 files while an import is in progress; use a trusted destination. Existing
 imports are not changed.
-The source and destination must be separate, trusted directories. A bind mount
-does not automatically pick up a card mounted later: mount it before starting
-the app and restart the app when changing cards.
+The source and destination must be separate, trusted directories.
 
 The login uses a 12-hour HTTP-only, same-site session cookie. **Use an HTTPS
 reverse proxy**; configure it to preserve the `Host` header and disable SSE
@@ -142,9 +206,10 @@ over an unencrypted network. For local loopback-only testing over HTTP, set
 `IMPORTER_INSECURE_COOKIES=1`; do not use that setting for network access.
 Sessions are cleared when the service restarts.
 
-For diagnostics, run `docker compose --env-file .env -f docker-compose.yml logs -f`.
+For diagnostics, run `docker compose --env-file .env -f <compose file> logs -f`.
 Logs include import paths and filenames, progress, and errors; they do not
 include passwords or session tokens. Treat the logs as private.
+
 
 ## Local test without Docker
 
@@ -193,51 +258,6 @@ partitions under that specific port; it does not depend on a serial number,
 card UUID, or names such as `sde1`. Port paths can change after hardware or
 firmware changes. Ambiguous partitions and mismatched devices are reported
 instead of being selected.
-
-## Automatic mounting (experimental)
-
-`docker-compose.automount.yml` runs one container with two processes started
-by `docker/automount-entrypoint.sh`:
-
-- a **mount helper** (`importer mount-helper`) running as the importer UID/GID
-  with only `CAP_SYS_ADMIN`. Every two seconds it finds the single partition on
-  `IMPORTER_READER_SYSFS`, checks that `/host-dev/<name>` is exactly that
-  block device, and mounts it at `/card` read-only (`nosuid,nodev,noexec`, exFAT
-  or FAT). It re-checks the kernel disk sequence number (`diskseq`) after
-  mounting, so a swapped card or a reused `sde1` name is detected and unmounted.
-- the **web service** with no capabilities. It cannot mount anything; it only
-  asks the helper to unmount, and only after an import completed and was
-  recorded. The request names the card's `diskseq`, which the helper must still
-  match.
-
-Behaviour: an ambiguous card (several partitions) or a failed mount is never
-retried until the card is removed; removal lazily unmounts the stale mount; and
-after a successful import the card is unmounted and not mounted again until it
-is removed and reinserted. A failed import leaves the card mounted so you can
-retry. Imports and the preview are refused unless the helper reports a mounted
-card. Status is shared through `/run/importer/state.json`; a state older than ten
-seconds is treated as an error.
-
-Requirements and risks:
-
-1. Keep the host udev rule so only the reader port's partitions are accessible
-   to the importer GID:
-   `SUBSYSTEM=="block", ENV{DEVTYPE}=="partition", KERNELS=="2-3", ATTRS{idVendor}=="05e3", ATTRS{idProduct}=="0749", GROUP="10001", MODE="0640", SYMLINK+="fuji-sd-card"`.
-   `GROUP` must match `IMPORTER_GID`.
-2. The container sees the host `/dev` read-only and has a device-cgroup rule for
-   all major-8 devices, which includes the NAS SATA disks. Only host file
-   permissions keep the importer from opening them. A process with
-   `CAP_SYS_ADMIN` is a weak boundary; this is not a hardened design.
-3. AppArmor is disabled for the container (`apparmor=unconfined`), as the earlier
-   NAS test required. A tailored profile would be better.
-4. The container starts as root only to drop privileges.
-
-Start it with
-`docker compose --env-file .env -f docker-compose.automount.yml up -d`. Set
-`IMPORTER_READER_SYSFS`; `IMPORTER_CARD_PATH` is not used. Check
-`docker logs` for `Mount helper:` lines. Remove the card, insert it again and
-watch the UI to validate hot-plug. Nothing here deletes or formats a card, and
-verification is not a substitute for a separate backup.
 
 Without this mode, detection does not mount a card or select the import source,
 and must not be used as proof of card identity.

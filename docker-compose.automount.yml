@@ -4,7 +4,7 @@
 # IMPORTER_READER_SYSFS. Read the README before using it.
 services:
   importer:
-    image: ghcr.io/daullmer/fuji-sd-nas-importer:latest
+    image: ghcr.io/daullmer/lenscache:latest
     user: "0:0"
     entrypoint: ["/usr/local/bin/automount-entrypoint.sh"]
     restart: unless-stopped

@@ -40,7 +40,7 @@ jobs:
           context: .
           platforms: linux/amd64
           load: true
-          tags: ghcr.io/daullmer/fuji-sd-nas-importer:latest
+          tags: ghcr.io/daullmer/lenscache:latest
       - name: Smoke test image
         run: |
           docker run -d --name importer-smoke \
@@ -48,7 +48,7 @@ jobs:
             --tmpfs /data:uid=10001,gid=10001 \
             -e IMPORTER_PASSWORD=only-a-test-password \
             -e IMPORTER_INSECURE_COOKIES=1 \
-            ghcr.io/daullmer/fuji-sd-nas-importer:latest
+            ghcr.io/daullmer/lenscache:latest
           trap 'docker logs importer-smoke; docker rm -f importer-smoke >/dev/null' EXIT
           for attempt in $(seq 1 30); do
             if curl -fsS -c /tmp/importer-cookies \
@@ -64,4 +64,4 @@ jobs:
           exit 1
       - name: Publish image
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-        run: docker push ghcr.io/daullmer/fuji-sd-nas-importer:latest
+        run: docker push ghcr.io/daullmer/lenscache:latest

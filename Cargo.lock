@@ -235,29 +235,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "fuji-sd-nas-importer"
-version = "0.1.0"
-dependencies = [
- "axum",
- "base64",
- "getrandom",
- "http",
- "libc",
- "rusqlite",
- "sea-query",
- "sea-query-rusqlite",
- "serde",
- "serde_json",
- "sha2",
- "subtle",
- "tempfile",
- "tokio",
- "tokio-stream",
- "tower",
- "walkdir",
-]
-
-[[package]]
 name = "futures-core"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -438,6 +415,29 @@ checksum = "8dc09d2154098bbf4ef54eab6b117a3c24cbbffe94046b16ee6d6d4510584d3a"
 dependencies = [
  "cfg-if",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "lenscache"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64",
+ "getrandom",
+ "http",
+ "libc",
+ "rusqlite",
+ "sea-query",
+ "sea-query-rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "subtle",
+ "tempfile",
+ "tokio",
+ "tokio-stream",
+ "tower",
+ "walkdir",
 ]
 
 [[package]]

@@ -1,6 +1,6 @@
 services:
   importer:
-    image: ghcr.io/daullmer/fuji-sd-nas-importer:latest
+    image: ghcr.io/daullmer/lenscache:latest
     user: "${IMPORTER_UID:-10001}:${IMPORTER_GID:-10001}"
     restart: unless-stopped
     ports:
