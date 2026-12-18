@@ -1,4 +1,4 @@
-use crate::Job;
+use crate::state::Job;
 use rusqlite::Connection;
 use sea_query::{ColumnDef, Expr, Iden, Order, Query, SqliteQueryBuilder, Table};
 use sea_query_rusqlite::RusqliteBinder;
