@@ -2,7 +2,11 @@ use crate::{db, db_error, App};
 use fuji_sd_nas_importer::copy_verified;
 use rusqlite::Connection;
 use serde::Serialize;
-use std::{fs, path::Path, sync::Mutex};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::Mutex,
+};
 use walkdir::WalkDir;
 
 #[derive(Serialize)]
@@ -114,11 +118,11 @@ pub(crate) fn run_import(app: &App, id: i64, folder: &str) -> Result<(), String>
     }
     files.sort();
     eprintln!("Import {id}: found {} files", files.len());
-    let output = destination.join(folder);
-    fs::create_dir(&output)
-        .map_err(|error| format!("Cannot create import folder {folder}: {error}"))?;
-    for (index, source) in files.iter().enumerate() {
+    let mut planned = Vec::with_capacity(files.len());
+    let mut seen = std::collections::HashSet::new();
+    for source in &files {
         let relative = source.strip_prefix(&dcim).map_err(db_error)?;
+        let name = source.file_name().ok_or("Source file has no name")?;
         let extension = source.extension().and_then(|s| s.to_str()).unwrap_or("");
         let category = if extension.eq_ignore_ascii_case("hif") {
             "heic"
@@ -127,10 +131,25 @@ pub(crate) fn run_import(app: &App, id: i64, folder: &str) -> Result<(), String>
         } else {
             "other"
         };
-        let mut target = output.join(category).join(relative);
+        let mut target = PathBuf::from(category).join(name);
         if extension.eq_ignore_ascii_case("hif") {
             target.set_extension("heic");
         }
+        // Camera folders are dropped, so identical names on one card must not collide.
+        if !seen.insert(target.to_string_lossy().to_lowercase()) {
+            return Err(format!(
+                "Two files would be imported as {}; nothing was copied ({})",
+                target.display(),
+                relative.display()
+            ));
+        }
+        planned.push((relative.to_path_buf(), target));
+    }
+    let output = destination.join(folder);
+    fs::create_dir(&output)
+        .map_err(|error| format!("Cannot create import folder {folder}: {error}"))?;
+    for (index, (source, (relative, target))) in files.iter().zip(planned).enumerate() {
+        let target = output.join(target);
         let parent = target.parent().ok_or("Destination has no parent")?;
         prepare_destination(&destination, parent)?;
         update(&app.db, id, files.len(), index, &relative.to_string_lossy())?;

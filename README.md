@@ -20,13 +20,15 @@ in expert mode. For example, `2026-12-17` and `Tolles Event` produce:
 ```text
 Pictures/
 └── 2026-12-17_Tolles_Event/
-    ├── heic/100FUJI/DSCF0001.heic
-    ├── raw/100FUJI/DSCF0001.RAF
-    └── other/100FUJI/DSCF0002.JPG
+    ├── heic/DSCF0001.heic
+    ├── raw/DSCF0001.RAF
+    └── other/DSCF0002.JPG
 ```
 
-The app scans all regular files under `DCIM` and preserves their camera
-subfolders. The UI previews up to five files from the configured source. Reader
+The app scans all regular files under `DCIM` and puts them directly into
+`heic/`, `raw/` or `other/`; camera folders such as `100_FUJI` are dropped. If
+two files would get the same name (for example `DSCF0001.RAF` in two camera
+folders), the import fails before copying anything. The UI previews up to five files from the configured source. Reader
 detection and the configured source are independent: the preview does not
 prove that the detected card is mounted at the source path.
 HIF files are **renamed**, not converted; their bytes are unchanged,

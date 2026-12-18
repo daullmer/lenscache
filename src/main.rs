@@ -522,6 +522,17 @@ mod tests {
     }
 
     #[test]
+    fn duplicate_names_across_camera_folders_fail_before_copying() {
+        let (_dir, app, _) = setup();
+        fs::create_dir_all(app.source.join("DCIM/101FUJI")).unwrap();
+        fs::write(app.source.join("DCIM/100FUJI/DSCF0001.RAF"), b"a").unwrap();
+        fs::write(app.source.join("DCIM/101FUJI/DSCF0001.RAF"), b"b").unwrap();
+        let error = run_import(&app, 1, "2026-12-17_Dup").unwrap_err();
+        assert!(error.contains("nothing was copied"));
+        assert!(!app.destination.join("2026-12-17_Dup").exists());
+    }
+
+    #[test]
     fn imports_recursive_dcim_and_fails_without_overwriting() {
         let (_dir, app, id) = setup();
         let source = app.source.join("DCIM/100FUJI/DSCF0001.RAF");
@@ -535,7 +546,7 @@ mod tests {
         assert_eq!(
             fs::read(
                 app.destination
-                    .join("2026-12-17_Tolles_Event/raw/100FUJI/DSCF0001.RAF")
+                    .join("2026-12-17_Tolles_Event/raw/DSCF0001.RAF")
             )
             .unwrap(),
             b"raw"
@@ -543,7 +554,7 @@ mod tests {
         assert_eq!(
             fs::read(
                 app.destination
-                    .join("2026-12-17_Tolles_Event/heic/100FUJI/DSCF0001.heic")
+                    .join("2026-12-17_Tolles_Event/heic/DSCF0001.heic")
             )
             .unwrap(),
             b"hif"
@@ -551,7 +562,7 @@ mod tests {
         assert_eq!(
             fs::read(
                 app.destination
-                    .join("2026-12-17_Tolles_Event/heic/100FUJI/DSCF0002.heic")
+                    .join("2026-12-17_Tolles_Event/heic/DSCF0002.heic")
             )
             .unwrap(),
             b"hif2"
@@ -559,7 +570,7 @@ mod tests {
         assert_eq!(
             fs::read(
                 app.destination
-                    .join("2026-12-17_Tolles_Event/raw/100FUJI/DSCF0002.raf")
+                    .join("2026-12-17_Tolles_Event/raw/DSCF0002.raf")
             )
             .unwrap(),
             b"raw2"
@@ -567,7 +578,7 @@ mod tests {
         assert_eq!(
             fs::read(
                 app.destination
-                    .join("2026-12-17_Tolles_Event/other/100FUJI/movie.MOV")
+                    .join("2026-12-17_Tolles_Event/other/movie.MOV")
             )
             .unwrap(),
             b"video"
@@ -578,7 +589,7 @@ mod tests {
         assert_eq!(
             fs::read(
                 app.destination
-                    .join("2026-12-17_Tolles_Event/raw/100FUJI/DSCF0001.RAF")
+                    .join("2026-12-17_Tolles_Event/raw/DSCF0001.RAF")
             )
             .unwrap(),
             b"raw"
@@ -812,11 +823,7 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(
-            fs::read(
-                app.destination
-                    .join("2026-12-17_Test/other/100FUJI/picture.JPG")
-            )
-            .unwrap(),
+            fs::read(app.destination.join("2026-12-17_Test/other/picture.JPG")).unwrap(),
             b"image"
         );
     }
