@@ -157,7 +157,8 @@ function render(jobs) {
     return;
   }
   const job = jobs[0];
-  latest.textContent = `${job.folder || "Import"} · ${job.status} · ${job.completed} / ${job.total} files${job.current ? ` · ${job.current}` : ""}${job.error ? ` · ${job.error}` : ""}`;
+  const eta = remainingTime(job);
+  latest.textContent = `${job.folder || "Import"} · ${job.status} · ${job.completed} / ${job.total} files${eta}${job.current ? ` · ${job.current}` : ""}${job.error ? ` · ${job.error}` : ""}`;
   progress.max = Math.max(job.total, 1);
   progress.value = job.completed;
   for (const item of jobs) {
@@ -169,6 +170,34 @@ function render(jobs) {
     li.append(title, detail);
     history.appendChild(li);
   }
+}
+
+const copyEstimates = new Map();
+function remainingTime(job) {
+  if (job.status !== "running" || job.total <= 0) {
+    copyEstimates.delete(job.id);
+    return "";
+  }
+  let estimate = copyEstimates.get(job.id);
+  if (!estimate || job.completed < estimate.completed) {
+    estimate = { startedAt: performance.now(), completed: job.completed };
+    copyEstimates.set(job.id, estimate);
+  }
+  const filesCopied = job.completed - estimate.completed;
+  const filesRemaining = job.total - job.completed;
+  if (filesRemaining <= 0) return "";
+  if (filesCopied <= 0) return " · estimating time remaining…";
+  const secondsPerFile = (performance.now() - estimate.startedAt) / 1000 / filesCopied;
+  return ` · about ${formatDuration(secondsPerFile * filesRemaining)} remaining`;
+}
+
+function formatDuration(seconds) {
+  if (seconds < 60) return "less than a minute";
+  const minutes = Math.ceil(seconds / 60);
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  const remainingMinutes = minutes % 60;
+  return remainingMinutes ? `${hours} hr ${remainingMinutes} min` : `${hours} hr`;
 }
 
 form.addEventListener("submit", async (event) => {
