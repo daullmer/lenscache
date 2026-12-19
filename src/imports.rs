@@ -174,13 +174,13 @@ pub(crate) fn run_import(app: &App, id: i64, folder: &str, heif_only: bool) -> R
         let name = source.file_name().ok_or("Source file has no name")?;
         let extension = source.extension().and_then(|s| s.to_str()).unwrap_or("");
         let category = match categorize(source) {
-            Category::Heif => "heic",
+            Category::Heif => "heif",
             Category::Raw => "raw",
             Category::Other => "other",
         };
         let mut target = PathBuf::from(category).join(name);
         if extension.eq_ignore_ascii_case("hif") {
-            target.set_extension("heic");
+            target.set_extension("heif");
         }
         // Camera folders are dropped, so identical names on one card must not collide.
         if !seen.insert(target.to_string_lossy().to_lowercase()) {

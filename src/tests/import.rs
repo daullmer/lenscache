@@ -50,7 +50,7 @@ fn heif_only_imports_just_hif_files() {
     fs::write(card.join("movie.MOV"), b"m").unwrap();
     run_import(&app, 1, "heif", true).unwrap();
     let out = app.destination.join("heif");
-    assert!(out.join("heic/DSCF0001.heic").exists());
+    assert!(out.join("heif/DSCF0001.heif").exists());
     assert!(!out.join("raw").exists() && !out.join("other").exists());
     fs::remove_file(card.join("DSCF0001.HIF")).unwrap();
     let error = run_import(&app, 1, "none", true).unwrap_err();
@@ -91,7 +91,7 @@ fn imports_recursive_dcim_and_fails_without_overwriting() {
     assert_eq!(
         fs::read(
             app.destination
-                .join("2026-12-17_Tolles_Event/heic/DSCF0001.heic")
+                .join("2026-12-17_Tolles_Event/heif/DSCF0001.heif")
         )
         .unwrap(),
         b"hif"
@@ -99,7 +99,7 @@ fn imports_recursive_dcim_and_fails_without_overwriting() {
     assert_eq!(
         fs::read(
             app.destination
-                .join("2026-12-17_Tolles_Event/heic/DSCF0002.heic")
+                .join("2026-12-17_Tolles_Event/heif/DSCF0002.heif")
         )
         .unwrap(),
         b"hif2"

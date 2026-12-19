@@ -16,7 +16,7 @@ Technical notes for coding agents and maintainers. User-facing docs live in `REA
 
 ## Behaviour
 
-- Every file under `DCIM` is flattened into `heic/` (`.hif` renamed to `.heic`, bytes unchanged), `raw/` or `other/`. Duplicate names (case-insensitive) fail before anything is copied. Optional `heif_only` imports only HIF files.
+- Every file under `DCIM` is flattened into `heif/` (`.hif` renamed to `.heif`, bytes unchanged), `raw/` or `other/`. Duplicate names (case-insensitive) fail before anything is copied. Optional `heif_only` imports only HIF files.
 - Existing import folders are never reused. Failed imports may leave verified files.
 - Login: 12-hour HTTP-only same-site cookie, rate limiting, same-origin check on non-GET requests. Logs contain paths and filenames, never secrets.
 - New files use normal creation modes so dataset ACL inheritance applies; ownership comes from the container UID/GID.

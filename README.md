@@ -18,7 +18,7 @@
   unmounted after a successful import.
 - **Verified copies.** Each file is read back and compared by SHA-256 before it
   appears in your library. Existing files are never overwritten.
-- **Tidy folders.** Files land in `heic/`, `raw/` and `other/` inside a dated
+- **Tidy folders.** Files land in `heif/`, `raw/` and `other/` inside a dated
   folder, without camera folders like `100_FUJI`.
 - **See before you import.** File counts by type (HIF, RAW, other), a short
   preview, and an option to import only HIF photos.
@@ -28,7 +28,7 @@
 ```text
 Pictures/
 └── 2026-12-17_Tolles_Event/
-    ├── heic/DSCF0001.heic
+    ├── heif/DSCF0001.heif
     ├── raw/DSCF0001.RAF
     └── other/DSCF0002.JPG
 ```
