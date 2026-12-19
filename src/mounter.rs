@@ -191,6 +191,7 @@ impl<P: Platform> Helper<P> {
 pub fn run() -> Result<(), String> {
     use crate::automount;
     use std::{env, path::PathBuf, time::Duration};
+    use tracing::{error, info};
     let reader = env::var_os("IMPORTER_READER_SYSFS")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
@@ -200,7 +201,12 @@ pub fn run() -> Result<(), String> {
         PathBuf::from(env::var("IMPORTER_STATE_DIR").unwrap_or_else(|_| "/run/importer".into()));
     let devices =
         PathBuf::from(env::var("IMPORTER_DEVICE_DIR").unwrap_or_else(|_| "/host-dev".into()));
-    eprintln!("Mount helper: reader={reader:?} target={source:?} devices={devices:?}");
+    info!(
+        reader = %reader.display(),
+        target = %source.display(),
+        devices = %devices.display(),
+        "Mount helper started"
+    );
     let mut helper = Helper::new(linux::System {
         reader,
         target: source,
@@ -212,14 +218,11 @@ pub fn run() -> Result<(), String> {
         let state = helper.tick();
         let summary = (state.phase, state.diskseq, state.message.clone());
         if last.as_ref() != Some(&summary) {
-            eprintln!(
-                "Mount helper: {:?} diskseq={:?}: {}",
-                summary.0, summary.1, summary.2
-            );
+            info!(phase = ?summary.0, diskseq = ?summary.1, message = %summary.2, "Mount state changed");
             last = Some(summary);
         }
         if let Err(error) = automount::write_state(&dir, &state) {
-            eprintln!("Mount helper: cannot write state: {error}");
+            error!(%error, "Cannot write mount state");
         }
         std::thread::sleep(Duration::from_secs(2));
     }

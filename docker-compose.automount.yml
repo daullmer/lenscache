@@ -17,6 +17,7 @@ services:
       IMPORTER_AUTOMOUNT: "1"
       IMPORTER_UID: "${IMPORTER_UID:-10001}"
       IMPORTER_GID: "${IMPORTER_GID:-10001}"
+      RUST_LOG: "${RUST_LOG:-info}"
     volumes:
       - type: bind
         source: "${IMPORTER_PICTURES_PATH:?Set the pictures path}"

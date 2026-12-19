@@ -10,6 +10,7 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::time::{Duration, Instant};
 use subtle::ConstantTimeEq;
+use tracing::{error, warn};
 
 use crate::state::{App, LoginAttempts};
 
@@ -30,7 +31,7 @@ pub(crate) async fn authenticate(State(app): State<App>, request: Request, next:
             .as_deref()
             == host;
         if host.is_none() || origin.is_none() || !same_origin {
-            eprintln!("Rejected request: origin does not match host");
+            warn!("Rejected request: origin does not match host");
             return (StatusCode::FORBIDDEN, "Origin mismatch").into_response();
         }
     }
@@ -82,7 +83,7 @@ pub(crate) fn valid_session(app: &App, headers: &http::HeaderMap) -> bool {
             sessions.contains_key(token)
         }
         Err(error) => {
-            eprintln!("Failed to lock sessions: {error}");
+            error!(%error, "Failed to lock sessions");
             false
         }
     }
@@ -100,7 +101,7 @@ pub(crate) async fn login(State(app): State<App>, Json(input): Json<LoginRequest
     };
     if let Some(until) = attempts.blocked_until {
         if until > Instant::now() {
-            eprintln!("Login rejected: temporarily rate limited");
+            warn!("Login rejected: temporarily rate limited");
             return (
                 StatusCode::TOO_MANY_REQUESTS,
                 "Too many attempts; try again in a minute",
@@ -112,7 +113,7 @@ pub(crate) async fn login(State(app): State<App>, Json(input): Json<LoginRequest
     let hash: [u8; 32] = Sha256::digest(input.password.as_bytes()).into();
     if !bool::from(hash.ct_eq(&app.password_hash)) {
         attempts.failures += 1;
-        eprintln!("Login rejected: incorrect password");
+        warn!("Login rejected: incorrect password");
         if attempts.failures >= 5 {
             attempts.blocked_until = Some(Instant::now() + Duration::from_secs(60));
         }
@@ -151,7 +152,7 @@ pub(crate) async fn logout(State(app): State<App>, headers: http::HeaderMap) -> 
                 sessions.remove(token);
             }
             Err(error) => {
-                eprintln!("Failed to lock sessions: {error}");
+                error!(%error, "Failed to lock sessions");
                 return (StatusCode::INTERNAL_SERVER_ERROR, "Logout failed").into_response();
             }
         }

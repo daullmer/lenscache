@@ -74,6 +74,10 @@ nano .env
 | `IMPORTER_UID`, `IMPORTER_GID` | User and group that create files |
 | `IMPORTER_READER_SYSFS` | USB port of the card reader (automatic mounting) |
 | `IMPORTER_CARD_PATH` | Already mounted card (manual mode only) |
+| `RUST_LOG` | Log verbosity (`error`, `warn`, `info`, or `debug`; defaults to `info`) |
+
+Application logs include timestamps and severity levels. Set `RUST_LOG=debug`
+to include per-file copy details.
 
 The image is `ghcr.io/daullmer/lenscache:latest`. Log in to GHCR first
 (`docker login ghcr.io`) while the repository is private.

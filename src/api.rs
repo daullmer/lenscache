@@ -7,6 +7,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use std::{convert::Infallible, time::Duration};
 use tokio_stream::{wrappers::IntervalStream, StreamExt};
+use tracing::{error, info};
 
 use crate::{
     auth::valid_session,
@@ -112,19 +113,16 @@ pub(crate) async fn start(
         db::insert(&db, &input.folder)
             .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, db_error(e)))?
     };
-    eprintln!(
-        "Import {id}: started folder {:?} heif_only={}",
-        input.folder, input.heif_only
-    );
+    info!(import_id = id, folder = %input.folder, heif_only = input.heif_only, "Import started");
     tokio::task::spawn_blocking(move || {
         let result = run_import(&app, id, &input.folder, input.heif_only);
         let (status, error) = match result {
             Ok(()) => {
-                eprintln!("Import {id}: completed");
+                info!(import_id = id, "Import completed");
                 ("completed", String::new())
             }
             Err(error) => {
-                eprintln!("Import {id}: failed: {error}");
+                error!(import_id = id, %error, "Import failed");
                 ("failed", error)
             }
         };
@@ -132,12 +130,12 @@ pub(crate) async fn start(
             Ok(db) => match db::finish(&db, id, status, &error) {
                 Ok(()) => true,
                 Err(error) => {
-                    eprintln!("Import {id}: failed to record job result: {error}");
+                    error!(import_id = id, %error, "Failed to record import result");
                     false
                 }
             },
             Err(error) => {
-                eprintln!("Failed to lock job database: {error}");
+                error!(import_id = id, %error, "Failed to lock job database");
                 false
             }
         };
@@ -146,8 +144,8 @@ pub(crate) async fn start(
             (&app.automount, card_seq, status, recorded)
         {
             match automount::request_release(dir, seq) {
-                Ok(()) => eprintln!("Import {id}: requested card unmount"),
-                Err(error) => eprintln!("Import {id}: cannot request card unmount: {error}"),
+                Ok(()) => info!(import_id = id, "Requested card unmount"),
+                Err(error) => error!(import_id = id, %error, "Cannot request card unmount"),
             }
         }
     });

@@ -10,6 +10,7 @@ use std::{
     path::{Path, PathBuf},
     sync::Mutex,
 };
+use tracing::{debug, info};
 use walkdir::WalkDir;
 
 #[derive(Serialize)]
@@ -123,7 +124,7 @@ fn update(
 
 pub(crate) fn run_import(app: &App, id: i64, folder: &str, heif_only: bool) -> Result<(), String> {
     validate_folder(folder)?;
-    eprintln!("Import {id}: scanning source");
+    info!(import_id = id, "Scanning source");
     let root = fs::canonicalize(&app.source).map_err(|e| format!("Source unavailable: {e}"))?;
     let destination =
         fs::canonicalize(&app.destination).map_err(|e| format!("Destination unavailable: {e}"))?;
@@ -165,7 +166,7 @@ pub(crate) fn run_import(app: &App, id: i64, folder: &str, heif_only: bool) -> R
         });
     }
     files.sort();
-    eprintln!("Import {id}: found {} files", files.len());
+    info!(import_id = id, files = files.len(), "Found files to import");
     let mut planned = Vec::with_capacity(files.len());
     let mut seen = std::collections::HashSet::new();
     for source in &files {
@@ -199,14 +200,15 @@ pub(crate) fn run_import(app: &App, id: i64, folder: &str, heif_only: bool) -> R
         let parent = target.parent().ok_or("Destination has no parent")?;
         prepare_destination(&destination, parent)?;
         update(&app.db, id, files.len(), index, &relative.to_string_lossy())?;
-        eprintln!(
-            "Import {id}: copying file {}/{} {:?}",
-            index + 1,
-            files.len(),
-            relative
-        );
+        debug!(import_id = id, file = %relative.display(), "Copy started");
         copy_verified(source, &target).map_err(|e| format!("{}: {e}", relative.display()))?;
-        eprintln!("Import {id}: verified file {}/{}", index + 1, files.len());
+        debug!(
+            import_id = id,
+            completed = index + 1,
+            total = files.len(),
+            file = %relative.display(),
+            "File copied and verified"
+        );
         update(
             &app.db,
             id,

@@ -12,6 +12,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
+use tracing::{info, warn};
 
 use crate::{
     api, assets, auth, db, reader,
@@ -50,12 +51,12 @@ fn log_identity() {
         Ok(status) => {
             for field in ["Uid:", "Gid:"] {
                 match status.lines().find(|line| line.starts_with(field)) {
-                    Some(line) => eprintln!("Process identity: {line}"),
-                    None => eprintln!("Cannot determine process identity: {field} missing"),
+                    Some(line) => info!(identity = %line, "Process identity"),
+                    None => warn!(field, "Cannot determine process identity"),
                 }
             }
         }
-        Err(error) => eprintln!("Cannot inspect process identity: {error}"),
+        Err(error) => error!(%error, "Cannot inspect process identity"),
     }
 }
 
@@ -70,8 +71,11 @@ pub(crate) async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let database = PathBuf::from(
         std::env::var("IMPORTER_DATABASE").unwrap_or_else(|_| "/data/importer.sqlite".into()),
     );
-    eprintln!(
-        "Starting importer: source={source:?} destination={destination:?} database={database:?}"
+    info!(
+        source = %source.display(),
+        destination = %destination.display(),
+        database = %database.display(),
+        "Starting importer"
     );
     #[cfg(target_os = "linux")]
     log_identity();
@@ -96,12 +100,12 @@ pub(crate) async fn run() -> Result<(), Box<dyn std::error::Error>> {
         }),
     };
     match reader::status(app.reader_path.as_deref()) {
-        Ok(status) => eprintln!("Reader status: {status:?}"),
-        Err(error) => eprintln!("Reader detection failed: {error}"),
+        Ok(status) => info!(?status, "Reader status"),
+        Err(error) => warn!(%error, "Reader detection failed"),
     }
     let address = std::env::var("IMPORTER_LISTEN").unwrap_or_else(|_| "0.0.0.0:8080".into());
     let listener = tokio::net::TcpListener::bind(&address).await?;
-    eprintln!("Listening on {address}");
+    info!(%address, "Listening");
     axum::serve(listener, router(app)).await?;
     Ok(())
 }
