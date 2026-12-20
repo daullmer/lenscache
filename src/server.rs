@@ -12,7 +12,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
-use tracing::{info, warn};
+use tracing::{info, warn, error};
 
 use crate::{
     api, assets, auth, db, reader,
