@@ -12,7 +12,9 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
-use tracing::{info, warn, error};
+#[cfg(target_os = "linux")]
+use tracing::error;
+use tracing::{info, warn};
 
 use crate::{
     api, assets, auth, db, reader,
